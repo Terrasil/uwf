@@ -1,20 +1,10 @@
-# Wyniki testów wykonanych w środowisku generowania
+# Verification 0.3.0
 
-- Linux x86_64, AMD EPYC 9V74, GCC 14.2.0, CMake 3.31.6, libxcb 1.17.0.
-- Release, C++23, domyślne optymalizacje Release CMake/GCC (-O3), bez LTO.
-- Core CTest: PASS, trzy tryby zdarzeń, ponad 60 tys. sprawdzeń i operacji kontrolowanych przez CHECK. Test klawiszy, delt, rosnących buforów, 8 producentów x 1000 poleceń na tryb, błąd wrong_thread, błędne polecenia, 1024 wirtualne okna, shutdown/reinit, compile-time map i timeline.
-- XCB smoke test przez Xvfb: PASS (create, title, resize, show/hide, destroy, shutdown). Bez rzeczywistego GPU, compositora Wayland lub fizycznych peryferiów.
-- Debug headless: AddressSanitizer + UndefinedBehaviorSanitizer, CTest PASS. Nie jest to dowód braku wszystkich błędów; nie wykonano ThreadSanitizer.
-- Domyślna konfiguracja C++26 z GCC 14.2: kompilacja podstawowej biblioteki i testów PASS (eksperymentalny tryb języka, bez P2996).
-- Win32, Vulkan SDK, inne OS i architektury: niezweryfikowane.
+Environment: Linux x86-64, GCC 14.2.0, CMake 3.31.6, Ninja.
 
-## Mikrobenchmark rdzenia
+- Release, C++26 compiler mode, XCB: build PASS; ctest core and error_api PASS; xvfb-run tpl_native_test PASS.
+- Debug, C++23, headless, AddressSanitizer + UndefinedBehaviorSanitizer: build PASS; ctest core and error_api PASS.
+- New tests cover typed direct failures, instance-local async error callbacks, owner-thread callback delivery, command ordering, no error events in the input queue, no retained failure between pumps, callback-free first-failure return, successful commands after failures, frame resets, close and destruction handling, reentrant polling rejection, and invalid window detection.
+- No Windows PE executable, Wayland compositor/build, Apple SDK, Android NDK, Vulkan headers, real GPU surface, non-x86-64 target, or comparative SDL benchmark was available in this test environment. Windows runtime resolution is not proven fixed on the user's machine. No claim of full C++26 feature support from the successful C++26-mode build.
 
-9 prób po 1 mln syntetycznych raw_mouse eventów; mediany, min i max w ns/zdarzenie. Zegar pominięty przez dostarczenie znacznika czasu, brak realnego OS, brak SDL, bez publikacji snapshotu w pomiarze. Bufor zarezerwowany przed pomiarem. Wyniki nie reprezentują opóźnień urządzenia ani wydajności pełnej biblioteki. Nie porównywać bezpośrednio z SDL lub GLFW.
-
-```
-0 median 12.3537 ns/event; min 11.8773; max 14.625; retained 0
-2 median 12.5428 ns/event; min 12.4222; max 17.5658; retained 0
-1 median 13.5029 ns/event; min 13.2245; max 14.1853; retained 1000000
-
-```
+This revision changes the error API and frame update path, not backend feature completeness. Native event delivery failure callbacks outside an active pump have no enclosing pump return value; applications needing those notifications should configure the callback.

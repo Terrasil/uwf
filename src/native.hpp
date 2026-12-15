@@ -6,7 +6,7 @@ struct NativeOps {
     static Config config(Platform& p) noexcept{return p.config_;}
     static void bind(Platform& p,Window id,std::uintptr_t n) noexcept {if(auto* r=p.find(id))r->native=n;}
     static Window lookup(Platform& p,std::uintptr_t n) noexcept {for(auto& r:p.windows_.view())if(r.native==n)return r.state.id;return 0;}
-    static void event(Platform& p,Event e) noexcept {auto s=p.emit(e);if(!s)p.sticky_=s;}
+    static void event(Platform& p,Event e) noexcept {auto s=p.emit(e);if(!s)p.report_async({s,e.window,AsyncSource::native_event,{},e.type});}
     static Status init(Platform&) noexcept;
     static void shutdown(Platform&) noexcept;
     static Result<std::uintptr_t> create(Platform&,Window,const WindowDesc&) noexcept;
@@ -16,5 +16,14 @@ struct NativeOps {
     static Status title(Platform&,std::uintptr_t,std::string_view) noexcept;
     static Status poll(Platform&) noexcept;
     static void* connection(Platform&) noexcept;
+    static std::uintptr_t surface_handle(Platform&,std::uintptr_t) noexcept;
+    static Status action(Platform&,std::uintptr_t,WindowAction,std::int32_t,std::int32_t) noexcept;
+    static Status attach(Platform&,Window,MobileSurface) noexcept;
+    static Status detach(Platform&,Window) noexcept;
+    static Status wait(Platform&,std::uint32_t) noexcept;
+    static std::uintptr_t handle(Platform& p,Window w) noexcept {auto* r=p.find(w);return r?r->native:0;}
+    static Record* record(Platform& p,std::uintptr_t n) noexcept {return p.find(lookup(p,n));}
+    static bool has_window(Platform& p) noexcept {return p.windows_.size()!=0;}
+
 };
 }

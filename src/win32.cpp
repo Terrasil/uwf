@@ -13,7 +13,8 @@ Status last(){return {Error::native_failure,GetLastError()};}
 struct Wide {wchar_t stack[256]{};wchar_t* p=stack;~Wide(){if(p!=stack)delete[] p;} Status convert(std::string_view v){if(v.empty()){p[0]=0;return {};}if(v.size()>INT_MAX)return {Error::invalid_argument};int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,v.data(),static_cast<int>(v.size()),nullptr,0);if(!n)return last();if(n>=256){p=new(std::nothrow) wchar_t[static_cast<std::size_t>(n)+1];if(!p){p=stack;return {Error::out_of_memory};}}if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,v.data(),static_cast<int>(v.size()),p,n))return last();p[n]=0;return {};}};
 LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){auto* p=reinterpret_cast<Platform*>(GetWindowLongPtrW(h,GWLP_USERDATA));if(m==WM_NCCREATE){auto* c=reinterpret_cast<CREATESTRUCTW*>(l);auto* args=static_cast<CreateArgs*>(c->lpCreateParams);p=args->p;NativeOps::bind(*p,args->id,reinterpret_cast<std::uintptr_t>(h));SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(p));}if(!p)return DefWindowProcW(h,m,w,l);auto id=NativeOps::lookup(*p,reinterpret_cast<std::uintptr_t>(h));if(!id)return DefWindowProcW(h,m,w,l);Event e{};e.window=id;switch(m){
 case WM_CLOSE:e.type=EventType::close_requested;NativeOps::event(*p,e);return 0;
-case WM_SIZE:e.type=EventType::resized;e.a=LOWORD(l);e.b=HIWORD(l);break;
+case WM_SIZE:{if(w==SIZE_MINIMIZED||w==SIZE_MAXIMIZED||w==SIZE_RESTORED){e.type=w==SIZE_MINIMIZED?EventType::minimized:w==SIZE_MAXIMIZED?EventType::maximized:EventType::restored;NativeOps::event(*p,e);}e.type=EventType::resized;e.a=LOWORD(l);e.b=HIWORD(l);NativeOps::event(*p,e);e.type=EventType::pixel_resized;break;}
+case WM_SHOWWINDOW:e.type=w?EventType::shown:EventType::hidden;break;
 case WM_MOVE:e.type=EventType::moved;e.a=GET_X_LPARAM(l);e.b=GET_Y_LPARAM(l);break;
 case WM_SETFOCUS:case WM_KILLFOCUS:e.type=m==WM_SETFOCUS?EventType::focus_gained:EventType::focus_lost;break;
 case WM_KEYDOWN:case WM_SYSKEYDOWN:case WM_KEYUP:case WM_SYSKEYUP:e.type=(m==WM_KEYDOWN||m==WM_SYSKEYDOWN)?EventType::key_down:EventType::key_up;e.code=(static_cast<unsigned long long>(l)>>16)&0x1ff;break;
@@ -34,4 +35,21 @@ Status NativeOps::show(Platform&,std::uintptr_t w,bool b) noexcept{ShowWindow(re
 Status NativeOps::title(Platform&,std::uintptr_t w,std::string_view v) noexcept{Wide t;if(auto s=t.convert(v);!s)return s;return SetWindowTextW(reinterpret_cast<HWND>(w),t.p)?Status{}:last();}
 Status NativeOps::poll(Platform&) noexcept {MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){if(m.message==WM_QUIT){PostQuitMessage(static_cast<int>(m.wParam));break;}TranslateMessage(&m);DispatchMessageW(&m);}return {};}
 void* NativeOps::connection(Platform& p) noexcept{return win(p).instance;}
+}
+
+namespace tpl::detail {
+Status NativeOps::wait(Platform&,std::uint32_t ms) noexcept {auto r=MsgWaitForMultipleObjectsEx(0,nullptr,ms==INFINITE?INFINITE-1:ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);return r==WAIT_FAILED?last():Status{};}
+Status NativeOps::action(Platform& p,std::uintptr_t w,WindowAction a,std::int32_t x,std::int32_t y) noexcept {
+ auto h=reinterpret_cast<HWND>(w);auto pos=[&](HWND z,int px,int py,int flags){return SetWindowPos(h,z,px,py,0,0,flags|SWP_NOSIZE)?Status{}:last();};
+ switch(a){case WindowAction::move:return pos(nullptr,x,y,SWP_NOZORDER|SWP_NOACTIVATE);
+ case WindowAction::minimize:ShowWindow(h,SW_MINIMIZE);return {};case WindowAction::maximize:ShowWindow(h,SW_MAXIMIZE);return {};case WindowAction::restore:ShowWindow(h,SW_RESTORE);return {};
+ case WindowAction::raise:return pos(HWND_TOP,0,0,SWP_NOMOVE);
+ case WindowAction::always_on_top:return pos(x?HWND_TOPMOST:HWND_NOTOPMOST,0,0,SWP_NOMOVE|SWP_NOACTIVATE);
+ case WindowAction::bordered:case WindowAction::resizable:{if(auto* r=record(p,w);r&&r->native_saved[0])return {Error::unsupported};auto style=GetWindowLongPtrW(h,GWL_STYLE);LONG_PTR mask=a==WindowAction::bordered?WS_CAPTION|WS_SYSMENU:WS_THICKFRAME|WS_MAXIMIZEBOX;style=x?style|mask:style&~mask;SetLastError(0);if(!SetWindowLongPtrW(h,GWL_STYLE,style)&&GetLastError())return last();return pos(nullptr,0,0,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);}
+ case WindowAction::fullscreen:{auto* r=record(p,w);if(!r)return {Error::invalid_window};bool enabled=r->native_saved[0]!=0;if(enabled==(x!=0))return {};auto& saved=r->native_saved;
+   if(x){RECT old{};MONITORINFO mi{sizeof(mi)};if(!GetWindowRect(h,&old)||!GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi))return last();auto style=GetWindowLongPtrW(h,GWL_STYLE);saved={1,style,old.left,old.top,old.right-old.left,old.bottom-old.top};SetLastError(0);if(!SetWindowLongPtrW(h,GWL_STYLE,(style&~WS_OVERLAPPEDWINDOW)|WS_POPUP)&&GetLastError()){saved[0]=0;return last();}auto m=mi.rcMonitor;if(!SetWindowPos(h,nullptr,m.left,m.top,m.right-m.left,m.bottom-m.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED)){auto err=last();SetWindowLongPtrW(h,GWL_STYLE,style);saved[0]=0;return err;}}
+   else{SetLastError(0);if(!SetWindowLongPtrW(h,GWL_STYLE,static_cast<LONG_PTR>(saved[1]))&&GetLastError())return last();if(!SetWindowPos(h,nullptr,static_cast<int>(saved[2]),static_cast<int>(saved[3]),static_cast<int>(saved[4]),static_cast<int>(saved[5]),SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED))return last();saved[0]=0;}event(p,{EventType::fullscreen_changed,r->state.id,0,x!=0});return {};}
+ case WindowAction::opacity:{auto ex=GetWindowLongPtrW(h,GWL_EXSTYLE);SetLastError(0);if(!SetWindowLongPtrW(h,GWL_EXSTYLE,ex|WS_EX_LAYERED)&&GetLastError())return last();return SetLayeredWindowAttributes(h,0,static_cast<BYTE>((x*255+500)/1000),LWA_ALPHA)?Status{}:last();}
+ default:return {Error::unsupported};}
+}
 }

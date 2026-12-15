@@ -1,0 +1,26 @@
+#include "native.hpp"
+#include <chrono>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+namespace tpl::detail {
+#if !defined(TPL_NATIVE_COCOA) && !defined(TPL_NATIVE_WAYLAND)
+std::uintptr_t NativeOps::surface_handle(Platform&,std::uintptr_t w) noexcept{return w;}
+#endif
+#if !defined(TPL_NATIVE_ANDROID) && !defined(TPL_NATIVE_UIKIT)
+Status NativeOps::attach(Platform&,Window,MobileSurface) noexcept{return {Error::unsupported};}
+Status NativeOps::detach(Platform&,Window) noexcept{return {Error::unsupported};}
+#endif
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_XCB) && !defined(TPL_NATIVE_WAYLAND) && !defined(TPL_NATIVE_COCOA)
+Status NativeOps::wait(Platform&,std::uint32_t ms) noexcept{
+#if defined(_WIN32)
+Sleep(ms==INFINITE?INFINITE-1:ms);
+#else
+std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#endif
+return {};}
+Status NativeOps::action(Platform&,std::uintptr_t,WindowAction,std::int32_t,std::int32_t) noexcept{return {Error::unsupported};}
+#endif
+}

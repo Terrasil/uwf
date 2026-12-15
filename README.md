@@ -1,34 +1,42 @@
-# tpl 0.1.0
+# tpl
 
-Wersja fundamentowa / prototype, nie gotowy zamiennik SDL3. Biblioteka statyczna obsługi okien i wejścia, bez renderera. Kod natywny, bez SDL/GLFW. CMake domyślnie wybiera eksperymentalny tryb C++26; kod wersji 0.1 używa przenośnego podzbioru C++23. Nie zawiera jeszcze statycznej refleksji P2996. Nie ma gwarancji kompletności, wydajności ani gotowości produkcyjnej.
+Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.3.0, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
 
-## Budowanie (GCC 16 / MinGW, Windows)
+## Windows (MinGW)
+
+Use a single consistent MinGW distribution for compiler, headers, libraries and linker. Do not copy runtime DLLs from another toolchain. Static compiler runtime linkage is enabled by default for MinGW consumers (`TPL_STATIC_MINGW_RUNTIME=ON`). This does not statically link Windows system DLLs. The library itself is always static.
 
 ```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTPL_CXX_STANDARD=26
-cmake --build build
-ctest --test-dir build --output-on-failure
-.\build\tpl_native_test.exe
-.\build\tpl_bench.exe
+cmake -S . -B cmake-build-fixed -G Ninja -DCMAKE_BUILD_TYPE=Release -DTPL_CXX_STANDARD=26 -DTPL_STATIC_MINGW_RUNTIME=ON
+cmake --build cmake-build-fixed
+ctest --test-dir cmake-build-fixed --output-on-failure
+.\cmake-build-fixed\tpl_example.exe
 ```
 
-Wybierz zainstalowany kompilator MinGW przez ustawienia toolchain CLion lub CMake. Opcjonalnie `-DTPL_LTO=ON`. Aby sprawdzić adapter Vulkan, ustaw `-DTPL_VULKAN=ON` i skonfiguruj dostęp do Vulkan SDK. Adapter używa nagłówków Vulkan, aplikacja dostarcza `vkGetInstanceProcAddr`. W środowisku testowym nie było MinGW, więc kod Win32 nie został skompilowany ani uruchomiony.
+Run from the same toolchain environment as CLion. For a fresh diagnosis, select the correct compiler explicitly if necessary. `objdump -p .\cmake-build-fixed\tpl_example.exe | Select-String 'DLL Name|nanosleep64'` inspects direct PE imports. `libwinpthread-1.dll`, `libstdc++-6.dll` and `libgcc_s_*.dll` should not be direct imports in the intended static-runtime configuration. If other dependencies use shared compiler runtimes, inspect them too. `where.exe g++` and `g++ -v` identify the selected compiler; `g++ -print-file-name=libwinpthread.a` locates its static archive. See `docs/WINDOWS_RUNTIME.md`.
 
 ## Linux
 
-Zależności: CMake >= 3.25, kompilator i biblioteka standardowa z `std::expected`, pkg-config, libxcb (nagłówki i biblioteka). Na Debianie typowo `libxcb1-dev`, `pkg-config`, `ninja-build`, opcjonalnie `xvfb`, `xauth`, `libvulkan-dev`.
+XCB is the default backend; native Wayland is a separate build configuration (not yet a runtime fallback). Debian/Ubuntu dependencies: `libxcb1-dev`, `pkg-config`, `ninja-build`, optionally `xvfb`, `xauth`, `libvulkan-dev`. Wayland additionally requires `libwayland-dev` and `wayland-protocols` (with `wayland-scanner`).
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTPL_CXX_STANDARD=23
 cmake --build build
 ctest --test-dir build --output-on-failure
 xvfb-run -a ./build/tpl_native_test
-./build/tpl_bench
 ```
 
-`-DTPL_XCB=OFF` buduje tylko headless na Unix. `-DTPL_TESTS=OFF -DTPL_BENCHMARKS=OFF -DTPL_EXAMPLES=OFF` wyłącza programy testowe. Opcja `TPL_NO_EXCEPTIONS` (domyślnie ON) dla GCC/Clang kompiluje samą bibliotekę bez wyjątków i RTTI. Użytkownik może ustawić `-march` / `-mtune` w swoim toolchain; biblioteka nie narzuca zestawu instrukcji ani fast-math. GCC -O3 automatycznie włącza wektoryzację loop i SLP. Nie ma intrinsics ani assemblera.
+Use `-DTPL_LINUX_BACKEND=WAYLAND` for xdg-shell. The Wayland window becomes visible when the renderer presents a buffer; input/clipboard and most protocols are not yet implemented. Use `-DTPL_XCB=OFF` with the default XCB selection to build headless only.
 
-## Integracja z silnikiem
+## Apple and Android (unverified integrations)
+
+macOS: use current Xcode/AppleClang, with a standard library supporting `std::expected` and deployment target compatible with that library. Configure with `-DTPL_CXX_STANDARD=23`; optionally set `CMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. AppKit owns UI operations on the main thread. The Cocoa bridge is Objective-C++ without ARC; do not override it with ARC. Use a Metal-backed Vulkan implementation and verify required portability extensions/device capabilities separately.
+
+Android: build with the Android NDK CMake toolchain, e.g. `-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DTPL_CXX_STANDARD=23`. Use a recent NDK/libc++ supporting `std::expected`. Link the resulting static library into your Android application shared library. The host supplies `ANativeWindow` during the surface lifecycle.
+
+iOS: configure using Xcode, e.g. `cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DTPL_CXX_STANDARD=23`. A UIKit host application supplies a `CAMetalLayer`. Mobile application packaging, input callbacks and lifecycle integration are not generated by tpl. See `docs/MOBILE.md`. These commands are intended configuration examples, not verified builds.
+
+## Integration
 
 ```cmake
 add_subdirectory(tpl)
@@ -37,39 +45,59 @@ target_link_libraries(MyEngine PRIVATE tpl::tpl)
 
 ```cpp
 #include <tpl/platform.hpp>
-// ...
-tpl::Platform platform; // stack-first: wewnętrzne bufory inline
-if (auto s = platform.init(); !s) { /* własna obsługa błędu */ return 1; }
-auto result = platform.create({.title="Tale Engine", .width=1920, .height=1080});
-if (!result) { (void)platform.shutdown(); return 1; }
-auto window = *result;
-for (;;) {
-    if (!platform.begin_frame() || !platform.poll()) break;
-    auto state = platform.state(window);
-    if (!state || state->close_requested) break;
-    // render Vulkan; obsługa platform.events() i state->input
+
+int main()
+{
+    tpl::Platform platform;
+    if (!platform.init()) return 1;
+
+    const auto window = platform.create({.title = "Example"});
+    if (!window) {
+        (void)platform.shutdown();
+        return 1;
+    }
+
+    auto frame = platform.update(*window);
+    while (frame && *frame) {
+        // Render Vulkan here.
+        frame = platform.update(*window);
+    }
+
+    // Destroy Vulkan swapchain and VkSurfaceKHR before shutdown.
+    const auto shutdown = platform.shutdown();
+    return frame && shutdown ? 0 : 1;
 }
-// Najpierw zniszcz swapchain i powierzchnię Vulkan.
-(void)platform.shutdown();
 ```
 
-`begin_frame()` zeruje delty i opróżnia zdarzenia poprzedniej klatki; `poll()` wykonuje oczekujące polecenia, pobiera zdarzenia natywne i publikuje kopię stanu. Wywołuj begin_frame na początku, przed innymi operacjami, których zdarzenia chcesz zachować. Widoki zdarzeń są ważne tylko do następnej mutacji przez wątek właściciela. `state()` odczytuje bieżący stan na wątku właściciela, `snapshot()` kopię z ostatniego poll z dowolnego wątku. `post()` umożliwia asynchroniczne zlecenie resize/show/hide/destroy/request_close przez wiele wątków; właściciel musi wywołać poll. Zwrócenie sukcesu z post oznacza przyjęcie polecenia, nie wykonanie; błędy wykonania pojawiają się jako command_failed. Brak automatycznego wakeup, ticketów i synchronicznego cross-thread dispatch. Wersja 0.1 nie ma osobnego trybu jednowątkowego eliminującego wszystkie blokady. Nie wolno równolegle inicjalizować, zamykać i niszczyć obiektu; właściciel zapewnia zakończenie pracy producentów przed zmianami cyklu życia. `events()`, `backend()`, `native_handle()` są przewidziane dla właściciela (nie są uniwersalnie thread-safe). Błąd wrong_thread jest zwracany bez popupa, tekstowego logowania ani asercji. Brak automatycznego zwalniania okien przy destrukcji Platform; wywołanie shutdown jest obowiązkowe. Bufory wewnętrzne zwalniają własną pamięć w destruktorach.
+`update(window)` resets frame deltas, pumps native events and posted commands, publishes snapshots and returns `Result<bool>`: `true` for open, `false` for a close request or a destruction during the pump, and `std::unexpected(Status)` on failure. `update()` updates all windows and returns `Status`. For multiple windows, use one `update()` per application frame and query individual states. Use `begin_frame()` and `poll()` separately only if explicit control is required. No sleep is imposed by `update()`. The idle example calls native `wait(16)` to avoid busy looping.
 
-Stan i zdarzenia: key code jest kodem natywnym X11 albo Win32, a nie wspólnym scancode. Win32 text dostarcza jednostki UTF-16 (bez składania par i IME). Scroll: jednostki Windows 120 na skok, XCB core przyciski 4–7. Raw Input Win32 ograniczony do względnej myszy; XCB raw_mouse zwraca unsupported. W tej wersji wymiary 1–32767 ze względu na wspólny bezpieczny zakres implementacji, do rozszerzenia per backend. Bufory zdarzeń, okien i poleceń rosną na żądanie, bez ustalonej maksymalnej liczby; w przypadku OOM operacja zwraca błąd. Domyślna pojemność inline nie jest limitem. Natywne API i XCB mogą samodzielnie alokować pamięć; brak gwarancji zero-allocation dla całego stosu. Wewnętrzne mutexy per instancja, nie globalne; katastrofalne błędy blokady systemowej nie są obsługiwalne w trybie noexcept. Windows: używaj jednej instancji backendu per proces; rejestracja Raw Input ma zakres procesu. Współbieżne niszczenie surface/window niedozwolone.
+## Error policy
+
+Every direct fallible operation returns a typed `Status` or `Result<T>`. `Status::code` is a `tpl::Error` enum and `Status::native` is an optional backend-specific numeric code (zero if unavailable). There are no text error buffers, last-error getters, automatic logging, popup error dialogs or implicit exception throwing. The caller decides how to map a status to diagnostics. `std::expected` is an inline value type; it does not allocate or format messages.
+
+Asynchronous command failures and native event delivery failures use an optional instance-local callback:
+
+```cpp
+void on_async_error(void* context, tpl::AsyncError error) noexcept
+{
+    // Forward error.status.code, error.status.native, error.window
+    // and error.source to the application's own error system.
+}
+
+// Pass the handler during explicit initialization:
+// platform.init({.error_handler = on_async_error, .error_context = context});
+```
+
+A successful `post()` means enqueueing succeeded, not that the command executed successfully. When a handler is installed it receives asynchronous failures individually, on the owner thread, outside library locks; handled asynchronous failures do not also fail the pump. Direct operation failures are still returned normally and are not sent to the handler. Without a handler, the first asynchronous failure occurring within an active pump is returned by that pump; later commands still execute. There is no retained last-error state or error event in `events()`. Native callbacks invoked outside a pump (for example during native window creation) have no enclosing pump return value; install a handler to observe any event-delivery errors in those callbacks. Handler callbacks must not reenter owner-thread lifecycle or native operations; posting a command is permitted. The handler and its context must remain valid until shutdown. `poll()`/`update()` reentry during a pump returns `Error::reentrant_call`.
+
+The `error_name()` helper and `EventType::command_failed` from 0.2 were removed. Code that consumed command failure events must migrate to the handler or check the result of `poll()`/`update()`.
+
+`window_action(window, WindowAction::move, x, y)` and `window_action(window, WindowAction::fullscreen, 1)` are examples of the extended API. Opacity uses integer permille (0..1000). Unimplemented operations return `Error::unsupported`. On X11/Wayland, compositor requests are asynchronous, and a successful request is not confirmation that the window manager applied it. In 0.2 XCB does not yet track confirmed maximized/fullscreen state. Cocoa position uses native bottom-left coordinates. Native Win32 coordinates depend on the application's DPI awareness setting. No universal DPI abstraction yet.
+
+`begin_frame()` clears retained events and deltas. `poll()` executes posted commands and publishes a copy for `snapshot()`. `post()` is thread-safe, asynchronous, not a synchronous dispatch; it does not wake the owner. Native mutators must be called on the owner thread. `events()`, `state()`, native handles, lifecycle and initialization are not general concurrent APIs. `wait()` is owner-only and is not suitable for mobile UI callbacks. No automatic error popups, logging, or fatal termination for ordinary returned errors. Explicit shutdown is required. Native handles are borrowed; on Cocoa/iOS `NativeHandle::window` represents a CAMetalLayer, on Wayland a wl_surface. Do not destroy them yourself.
+
+The library uses portable C++ and AutoVec-friendly algorithms, no manual SIMD/assembly. C++26 mode is available where toolchain supports it; implementation currently uses a C++23 subset. Static reflection is not implemented. Inline buffers grow when required; this is not a guarantee of zero allocations. No measured performance advantage over SDL yet.
 
 ## Vulkan
 
-```cpp
-#include <tpl/vulkan.hpp>
-auto extensions = tpl::vulkan::required_extensions(platform.backend());
-// Włącz rozszerzenia przy tworzeniu VkInstance; sprawdź ich dostępność.
-auto native = platform.native_handle(window);
-// Po sprawdzeniu native:
-auto surface = tpl::vulkan::create_surface(*native, instance, vkGetInstanceProcAddr);
-```
-
-Nie tworzy instancji, urządzenia ani swapchaina. Surface należy do aplikacji; zniszcz go przed oknem lub zamknięciem połączenia. Headless surface jest opcjonalny i zależy od sterownika (można renderować offscreen bez surface). WSI nie wymaga konkretnie Vulkan 1.4; renderer odpowiada za wymagane możliwości urządzenia. Adapter napisano zgodnie z interfejsem Khronos, ale nie skompilowano go tutaj z powodu braku nagłówków Vulkan SDK.
-
-## Stan prac
-
-Zobacz `docs/STATUS.md` oraz `docs/TEST_RESULTS.md`. Nie należy traktować niezaimplementowanych pozycji jako funkcji biblioteki.
+Set `TPL_VULKAN=ON` to compile the adapter header against Vulkan SDK headers. The adapter does not link to a loader; the application supplies `vkGetInstanceProcAddr`. `tpl::vulkan::required_extensions(platform.backend())` lists WSI instance extensions; other required extensions (e.g. portability enumeration) are renderer responsibilities. Use `tpl::vulkan::create_surface(*platform.native_handle(window), instance, vkGetInstanceProcAddr)` after checking the handle and instance. Destroy surfaces before destroying/replacing native windows/layers. Vulkan API version and GPU feature support are determined by the driver, not tpl.

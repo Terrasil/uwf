@@ -1,40 +1,42 @@
-# Stan implementacji 0.1.0
+# Status 0.3.0
 
-| Obszar | Stan |
+Legend: tested = Linux build/run here; source = implementation written but not compiled on platform; partial = only named functionality; missing = no implementation. No platform has SDL3 parity.
+
+| Backend | Implementation | Verification |
+|---|---|---|
+| Headless | Core, event pipeline and synthetic state | Linux x86-64 tested |
+| Win32 | Window basics, relative raw mouse, native wait, position, raise, minimize/maximize/restore, borders, resize style, topmost, opacity, borderless fullscreen | Source only, no Windows or MinGW compiler here |
+| XCB | Window basics, position/raise, EWMH maximize/fullscreen/topmost, minimize, opacity requests | Core/basic window/move/raise tested in Xvfb; no compositor/WM verification |
+| Wayland | xdg-shell toplevel, configure/ack, close, title, size constraints, maximize/minimize/fullscreen requests, Vulkan handle | Source only, no Wayland development headers/scanner/compositor here |
+| Cocoa | NSWindow, basic mouse/key events, resize, close, position, state operations, CAMetalLayer | Source only, no Xcode here |
+| Android | Host-managed ANativeWindow attach/detach and event forwarding | Source only, no Android NDK/device here |
+| UIKit | Host-managed CAMetalLayer attach/detach and event forwarding | Source only, no Xcode/device here |
+
+## Window parity checklist (based on SDL3 CategoryVideo and related subsystems)
+
+| Feature family | Coverage |
 |---|---|
-| Headless | Zaimplementowany i przetestowany na x86-64 Linux |
-| X11/XCB | Zaimplementowane podstawy, smoke test Xvfb |
-| Win32 | Kod podstawowy (okno, zdarzenia, względny Raw Input), niekompilowany tutaj |
-| Wayland | Niezaimplementowany; enum zwraca unsupported |
-| Cocoa/AppKit | Niezaimplementowany; enum zwraca unsupported |
-| BSD/SteamOS | XCB potencjalnie przenośny; bez testów na tych systemach |
-| x86, ARM32, ARM64, RV32, RV64 | Przenośny kod C++, bez cross-build i testów |
-| Vulkan WSI | Nagłówek Win32/XCB/headless, niekompilowany z SDK tutaj |
-| Multiwindow | Wiele rekordów, rosnący bufor; headless test 1024 okien |
-| Okno | Create, destroy, resize, show/hide, title, close request; brak zaawansowanego fullscreen/DPI/HDR |
-| Input | Klawisze, mysz, scroll, fokus, stan i zdarzenia; native code, brak kompletnego IME |
-| Tryby zdarzeń | State, Events, Hybrid; konfiguracja runtime |
-| Threading | MPSC przez mutex per instancja, snapshot przez mutex; brak dedykowanego wątku i automatycznego dispatch wszystkich funkcji |
-| Pamięć | Stack-first inline + wzrost na stertę; bez testu licznika alokacji, brak caller-owned allocator |
-| Error handling | Status, std::expected, native code, bez popupów |
-| Compile-time | ActionMap, retain_event, CursorAnimation, tablice rozszerzeń |
-| Refleksja P2996 | Brak; C++26 tryb kompilatora, kod jest podzbiorem C++23 |
-| Kursory | Algorytm harmonogramu klatek, hotspot i uchwyty caller-owned; brak natywnego tworzenia/ustawiania/animowania |
-| Gamepad / HID / haptic / joystick / sensory | Brak |
-| Display / DPI / HDR / VRR | Brak |
-| Clipboard / Drag & Drop / Tray / dialogs / accessibility | Brak |
-| Touch / Pen | Brak |
-| Input recording/replay | Syntetyczne inject dla headless; brak formatu nagrania i odtwarzacza |
-| AutoVec | Przenośny kod bez ręcznego SIMD; brak analizy asemblera i dowodu wektoryzacji ścieżki zdarzeń |
-| Benchmark SDL/GLFW/SFML | Brak; benchmark jedynie własnego rdzenia |
+| Create/destroy/title/show/resize/multiwindow | Desktop basics except Wayland show/resize unsupported and initial hidden unsupported; mobile one logical window |
+| Move, raise, minimize/maximize/restore | Desktop partial; Wayland move/raise restricted; XCB compositor confirmation missing |
+| Borderless fullscreen | Win32 source; XCB/Wayland requests, Cocoa system fullscreen; no exclusive display-mode fullscreen |
+| Border/resizable/topmost/opacity | Partial; see backend table |
+| Logical/pixel dimensions, DPI | Partial pixel size events; no full DPI awareness, scale events or safe area API |
+| Monitors and display modes, HDR, VRR, display hotplug | Missing |
+| Window minimum/maximum size, aspect ratios, parent/modal/tooltip/popup | Missing except creation-time fixed size hints on XCB/Wayland |
+| Window icons, attention, occlusion, shape, hit testing, capture, native menus/tray | Missing |
+| Keyboard layout, scancodes, Unicode, full IME | Partial native key codes, Win32 UTF-16 units only |
+| Mouse and raw input | Partial Win32, XCB, Cocoa; no Wayland input |
+| Native cursors, animation, relative mode, confinement | Missing except compile-time animation scheduler |
+| Clipboard, drag/drop, dialogs | Missing |
+| Touch, pen, gestures | Missing |
+| Gamepads, joysticks, HID, haptics, sensors | Missing |
+| Mobile safe areas, lifecycle, orientation, automatic input | Host attach/detach only; missing full lifecycle integration |
+| Vulkan WSI | All named backend adapter branches provided, not compiled here (no Vulkan SDK) |
+| Error API | Typed values, no last-error storage; optional async handler, combined update; Linux regression tested |
+| Threading | Owner plus post/snapshot; no full automatic dispatch, dedicated UI thread, synchronous cross-thread calls, or native wakeup |
+| Memory/reflection/AutoVec | Inline-growing buffers, no manual SIMD, C++23 subset; no P2996, no allocator injection or allocation benchmark |
+| Runtime fixes | Native Windows wait and static runtime link options; not yet verified on actual PE binary |
 
-## Następne kroki w celu osiągnięcia pełnej specyfikacji
+Architecture target x86/x64/ARM32/ARM64/RV32/RV64 remains aspirational where toolchains and OS support them; only x86-64 Linux tested. Apple/Android SDKs may require recent libc++ and deployment targets. Vulkan support is independent of CPU portability. Current Linux selects either XCB or Wayland at configure time. No claim of support for every SDL function, every platform or complete hardware compatibility. No comparative performance benchmark in this release.
 
-1. Zweryfikować Win32 i Vulkan na GCC 16.2 MinGW z rzeczywistym GPU, obsłużyć DPI awareness, Unicode/IME, resize/focus/fullscreen, znormalizowane scancode, Raw Input batch, kontrolery i native cursors.
-2. Wprowadzić wybór backendu Linux XCB/Wayland runtime; Wayland xdg-shell, wl_seat, xkbcommon, protokoły relative-pointer/pointer-constraints/fractional-scale i data-device. XCB rozbudować o XKB, XI2, RandR, kursory i EWMH.
-3. Cocoa: Objective-C++ bridge, AppKit main runloop, GameController, CoreGraphics, CAMetalLayer i Vulkan portability.
-4. Zaimplementować system urządzeń, HID, kontrolery i haptics, monitorowanie zmian urządzeń, schowek, kursory, gesty, dodatkowe funkcje według ustalonego zakresu.
-5. Zastąpić runtime mode przez kompozycję compile-time i P2996 tam, gdzie pomiary potwierdzą korzyści; generowany fallback dla innych kompilatorów. Rozdzielić API owner/async; dodać ticket, wakeup, weryfikację bezpieczeństwa i kolejki bez blokad po pomiarach. Zapewnić konfigurowalną pamięć caller-owned.
-6. Testy per backend i architektura, w tym testy sterowników, IME, hotplug, wielu okien oraz współbieżności; porównywalne testy SDL3 i GLFW (jednakowe semantyki, konfiguracja i środowisko).
-
-Źródła API: https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html ; https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-destroywindow ; https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getrawinputdata . Kod projektu jest nowy; nie zawiera skopiowanego kodu SDL.
+Reference API inventory: https://wiki.libsdl.org/SDL3/CategoryVideo ; https://wiki.libsdl.org/SDL3/README-android ; https://wiki.libsdl.org/SDL3/README-ios ; https://developer.android.com/ndk/reference/group/native-window ; https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html .

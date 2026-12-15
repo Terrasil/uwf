@@ -1,5 +1,10 @@
 #include "native.hpp"
 #include <chrono>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 namespace tpl {
 using detail::NativeOps;
 namespace {constexpr Status fail(Error e){return {e};} constexpr bool dimensions(std::uint32_t w,std::uint32_t h){return w&&h&&w<=32767&&h<=32767;}
@@ -15,6 +20,14 @@ Status Platform::init(Config c) noexcept {
     backend_=Backend::win32;
 #elif defined(TPL_NATIVE_XCB)
     backend_=Backend::xcb;
+#elif defined(TPL_NATIVE_WAYLAND)
+    backend_=Backend::wayland;
+#elif defined(TPL_NATIVE_COCOA)
+    backend_=Backend::cocoa;
+#elif defined(TPL_NATIVE_ANDROID)
+    backend_=Backend::android;
+#elif defined(TPL_NATIVE_UIKIT)
+    backend_=Backend::uikit;
 #else
     backend_=Backend::headless;
 #endif
@@ -24,16 +37,24 @@ Status Platform::init(Config c) noexcept {
     &&backend_!=Backend::win32
 #elif defined(TPL_NATIVE_XCB)
     &&backend_!=Backend::xcb
+#elif defined(TPL_NATIVE_WAYLAND)
+    &&backend_!=Backend::wayland
+#elif defined(TPL_NATIVE_COCOA)
+    &&backend_!=Backend::cocoa
+#elif defined(TPL_NATIVE_ANDROID)
+    &&backend_!=Backend::android
+#elif defined(TPL_NATIVE_UIKIT)
+    &&backend_!=Backend::uikit
 #endif
     )return fail(Error::unsupported);
     if(!windows_.reserve(c.window_reserve)||!events_.reserve(c.event_reserve)||!pending_.reserve(c.command_reserve)||!draining_.reserve(c.command_reserve)||!snapshots_.reserve(c.window_reserve))return fail(Error::out_of_memory);
     if(backend_!=Backend::headless){auto s=NativeOps::init(*this);if(!s)return s;}
-    sticky_={};initialized_=true; {std::lock_guard lock(command_mutex_);accepting_=true;}return {};
+    initialized_=true; {std::lock_guard lock(command_mutex_);accepting_=true;}return {};
 }
-Status Platform::shutdown() noexcept {if(auto s=check();!s)return s;{std::lock_guard lock(command_mutex_);accepting_=false;pending_.clear();}draining_.clear();while(windows_.size()){auto s=destroy(windows_[windows_.size()-1].state.id);if(!s)return s;}if(backend_!=Backend::headless)NativeOps::shutdown(*this);initialized_=false;events_.clear();{std::lock_guard lock(snapshot_mutex_);snapshots_.clear();}return {};}
-Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos)return std::unexpected(fail(Error::invalid_argument));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=find(id);if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;}return id;}
+Status Platform::shutdown() noexcept {if(auto s=check();!s)return s;if(active_poll_error_)return fail(Error::reentrant_call);{std::lock_guard lock(command_mutex_);accepting_=false;pending_.clear();}draining_.clear();while(windows_.size()){auto s=destroy(windows_[windows_.size()-1].state.id);if(!s)return s;}if(backend_!=Backend::headless)NativeOps::shutdown(*this);initialized_=false;events_.clear();{std::lock_guard lock(snapshot_mutex_);snapshots_.clear();}return {};}
+Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos)return std::unexpected(fail(Error::invalid_argument));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=find(id);r->state.pixel_width=d.width;r->state.pixel_height=d.height;if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;if(backend_==Backend::android||backend_==Backend::uikit){r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;}}return id;}
 Status Platform::destroy(Window w) noexcept {if(auto s=check();!s)return s;for(std::size_t i=0;i<windows_.size();++i)if(windows_[i].state.id==w){if(backend_!=Backend::headless){auto s=NativeOps::destroy(*this,windows_[i].native);if(!s)return s;}windows_.erase(i);return {};}return fail(Error::invalid_window);}
-Status Platform::resize(Window w,std::uint32_t x,std::uint32_t y) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(!dimensions(x,y))return fail(Error::invalid_argument);if(backend_!=Backend::headless)return NativeOps::resize(*this,r->native,x,y);return emit({EventType::resized,w,0,static_cast<int>(x),static_cast<int>(y)});}
+Status Platform::resize(Window w,std::uint32_t x,std::uint32_t y) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(!dimensions(x,y))return fail(Error::invalid_argument);if(backend_!=Backend::headless)return NativeOps::resize(*this,r->native,x,y);r->state.pixel_width=x;r->state.pixel_height=y;return emit({EventType::resized,w,0,static_cast<int>(x),static_cast<int>(y)});}
 Status Platform::show(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(backend_!=Backend::headless){auto s=NativeOps::show(*this,r->native,b);if(!s)return s;}r->state.visible=b;return {};}
 Status Platform::title(Window w,std::string_view t) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(t.find('\0')!=std::string_view::npos)return fail(Error::invalid_argument);return backend_==Backend::headless?Status{}:NativeOps::title(*this,r->native,t);}
 Status Platform::emit(Event e) noexcept {auto r=find(e.window);if(!r)return fail(Error::invalid_window);auto& i=r->state.input;
@@ -46,19 +67,98 @@ case EventType::raw_mouse:i.dx=sat(i.dx,e.a);i.dy=sat(i.dy,e.b);retain=config_.e
 case EventType::scroll:i.wheel_x=sat(i.wheel_x,e.a);i.wheel_y=sat(i.wheel_y,e.b);retain=config_.event_mode==EventMode::events;break;
 case EventType::close_requested:r->state.close_requested=true;break;
 case EventType::resized:if(e.a>=0&&e.b>=0){r->state.width=e.a;r->state.height=e.b;}break;
+case EventType::moved:r->state.x=e.a;r->state.y=e.b;break;
+case EventType::pixel_resized:if(e.a>=0&&e.b>=0){r->state.pixel_width=e.a;r->state.pixel_height=e.b;}break;
+case EventType::minimized:r->state.minimized=true;r->state.maximized=false;break;
+case EventType::maximized:r->state.maximized=true;r->state.minimized=false;break;
+case EventType::restored:r->state.minimized=r->state.maximized=false;break;
+case EventType::fullscreen_changed:r->state.fullscreen=e.a!=0;break;
+case EventType::shown:r->state.visible=true;break;
+case EventType::hidden:r->state.visible=false;break;
+case EventType::surface_lost:r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;break;
+case EventType::surface_available:r->state.visible=true;break;
 case EventType::focus_gained:i.focused=true;break;
 case EventType::focus_lost:i.focused=false;i.keys.fill(0);i.buttons=0;break;
 default:break;}
 if(!retain)return {};if(!e.time_ns)e.time_ns=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());return events_.push(e)?Status{}:fail(Error::out_of_memory);}
 Status Platform::inject(Event e) noexcept {if(auto s=check();!s)return s;if(backend_!=Backend::headless)return fail(Error::unsupported);return emit(e);}
 Status Platform::post(Command c) noexcept {std::lock_guard lock(command_mutex_);if(!accepting_)return fail(Error::not_initialized);return pending_.push(c)?Status{}:fail(Error::out_of_memory);}
-Status Platform::execute(Command c) noexcept {switch(c.type){case CommandType::resize:return resize(c.window,c.width,c.height);case CommandType::show:return show(c.window,true);case CommandType::hide:return show(c.window,false);case CommandType::destroy:return destroy(c.window);case CommandType::request_close:return emit({EventType::close_requested,c.window});}return fail(Error::invalid_argument);}
+Status Platform::execute(Command c) noexcept {switch(c.type){case CommandType::resize:return resize(c.window,c.width,c.height);case CommandType::show:return show(c.window,true);case CommandType::hide:return show(c.window,false);case CommandType::destroy:return destroy(c.window);case CommandType::request_close:return emit({EventType::close_requested,c.window});case CommandType::window_action:return window_action(c.window,c.action,c.a,c.b);}return fail(Error::invalid_argument);}
 Status Platform::publish() noexcept {std::lock_guard lock(snapshot_mutex_);if(!snapshots_.reserve(windows_.size()))return fail(Error::out_of_memory);snapshots_.clear();for(auto& w:windows_.view())if(!snapshots_.push(w.state))return fail(Error::out_of_memory);return {};}
-Status Platform::begin_frame() noexcept {if(auto s=check();!s)return s;events_.clear();for(auto& w:windows_.view()){auto& i=w.state.input;i.dx=i.dy=i.wheel_x=i.wheel_y=0;}return {};}
-Status Platform::poll() noexcept {if(auto s=check();!s)return s;
- {std::lock_guard lock(command_mutex_);pending_.swap(draining_);}for(auto c:draining_.view()){auto s=execute(c);if(!s&&!events_.push({EventType::command_failed,c.window,0,0,0,static_cast<std::uint32_t>(s.code),s.native}))sticky_=fail(Error::out_of_memory);}draining_.clear();
- Status s{};if(backend_!=Backend::headless)s=NativeOps::poll(*this);auto p=publish();auto st=std::exchange(sticky_,{});if(!s)return s;if(!st)return st;return p;}
+void Platform::report_async(AsyncError error) noexcept {
+    if(config_.error_handler) {
+        config_.error_handler(config_.error_context,error);
+    } else if(active_poll_error_ && *active_poll_error_) {
+        *active_poll_error_=error.status;
+    }
+}
+void Platform::reset_frame() noexcept {
+    events_.clear();
+    for(auto& w:windows_.view()) {auto& i=w.state.input;i.dx=i.dy=i.wheel_x=i.wheel_y=0;}
+}
+Status Platform::begin_frame() noexcept {
+    if(auto s=check();!s)return s;
+    if(active_poll_error_)return fail(Error::reentrant_call);
+    reset_frame();return {};
+}
+Status Platform::pump() noexcept {
+    if(active_poll_error_)return fail(Error::reentrant_call);
+    Status async_error{};
+    active_poll_error_=&async_error;
+    {std::lock_guard lock(command_mutex_);pending_.swap(draining_);}
+    for(auto c:draining_.view()) {
+        if(auto s=execute(c);!s)report_async({s,c.window,AsyncSource::posted_command,c.type,{}});
+    }
+    draining_.clear();
+    Status native_status{};
+    if(backend_!=Backend::headless)native_status=NativeOps::poll(*this);
+    auto published=publish();
+    active_poll_error_=nullptr;
+    if(!native_status)return native_status;
+    if(!async_error)return async_error;
+    return published;
+}
+Status Platform::poll() noexcept {
+    if(auto s=check();!s)return s;
+    return pump();
+}
+Status Platform::update() noexcept {
+    if(auto s=check();!s)return s;
+    if(active_poll_error_)return fail(Error::reentrant_call);
+    reset_frame();return pump();
+}
+Result<bool> Platform::update(Window window) noexcept {
+    if(auto s=check();!s)return std::unexpected(s);
+    if(active_poll_error_)return std::unexpected(fail(Error::reentrant_call));
+    auto* before=find(window);
+    if(!before)return std::unexpected(fail(Error::invalid_window));
+    if(before->state.close_requested)return false;
+    reset_frame();
+    if(auto s=pump();!s)return std::unexpected(s);
+    auto* after=find(window);
+    return after && !after->state.close_requested;
+}
 Result<WindowState> Platform::state(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto r=find(w);if(!r)return std::unexpected(fail(Error::invalid_window));return r->state;}
 Result<WindowState> Platform::snapshot(Window w) noexcept {std::lock_guard lock(snapshot_mutex_);for(auto& s:snapshots_.view())if(s.id==w)return s;return std::unexpected(fail(Error::invalid_window));}
-Result<NativeHandle> Platform::native_handle(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto r=find(w);if(!r)return std::unexpected(fail(Error::invalid_window));return NativeHandle{backend_,backend_==Backend::headless?nullptr:NativeOps::connection(*this),r->native};}
+Result<NativeHandle> Platform::native_handle(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto r=find(w);if(!r)return std::unexpected(fail(Error::invalid_window));return NativeHandle{backend_,backend_==Backend::headless?nullptr:NativeOps::connection(*this),backend_==Backend::headless?r->native:NativeOps::surface_handle(*this,r->native)};}
+}
+
+namespace tpl {
+Status Platform::window_action(Window w,WindowAction a,std::int32_t x,std::int32_t y) noexcept {
+    if(auto s=check();!s)return s;auto* r=find(w);if(!r)return fail(Error::invalid_window);
+    if(a==WindowAction::opacity&&(x<0||x>1000))return fail(Error::invalid_argument);
+    if(backend_!=Backend::headless){auto s=NativeOps::action(*this,r->native,a,x,y);if(!s)return s;return {};}
+    switch(a){case WindowAction::move:return emit({EventType::moved,w,0,x,y});case WindowAction::minimize:return emit({EventType::minimized,w});case WindowAction::maximize:return emit({EventType::maximized,w});case WindowAction::restore:return emit({EventType::restored,w});case WindowAction::fullscreen:r->state.fullscreen=x!=0;return {};default:return fail(Error::unsupported);}
+}
+Status Platform::attach_surface(Window w,MobileSurface s) noexcept {if(auto e=check();!e)return e;if(!find(w))return fail(Error::invalid_window);if(!s.handle||!dimensions(s.width,s.height))return fail(Error::invalid_argument);if(backend_!=Backend::android&&backend_!=Backend::uikit)return fail(Error::unsupported);return NativeOps::attach(*this,w,s);}
+Status Platform::detach_surface(Window w) noexcept {if(auto e=check();!e)return e;if(!find(w))return fail(Error::invalid_window);if(backend_!=Backend::android&&backend_!=Backend::uikit)return fail(Error::unsupported);return NativeOps::detach(*this,w);}
+Status Platform::feed_mobile_event(Event e) noexcept {if(auto s=check();!s)return s;if(backend_!=Backend::android&&backend_!=Backend::uikit)return fail(Error::unsupported);if(e.type==EventType::surface_lost||e.type==EventType::surface_available)return fail(Error::invalid_argument);return emit(e);}
+Status Platform::wait(std::uint32_t ms) noexcept {if(auto s=check();!s)return s;if(backend_==Backend::android||backend_==Backend::uikit)return fail(Error::unsupported);if(backend_!=Backend::headless)return NativeOps::wait(*this,ms);
+#if defined(_WIN32)
+    Sleep(ms==INFINITE?INFINITE-1:ms);
+#else
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#endif
+    return {};
+}
 }
