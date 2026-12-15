@@ -1,6 +1,6 @@
 # tpl
 
-Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.5.1, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
+Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.6.5, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
 
 ## Windows (MinGW)
 
@@ -12,6 +12,8 @@ cmake --build cmake-build-fixed
 ctest --test-dir cmake-build-fixed --output-on-failure
 .\cmake-build-fixed\tpl_example.exe
 ```
+
+Windows defaults to `WS_OVERLAPPEDWINDOW`, with system-owned caption and frame. Disabling resize uses the native non-resizable style (`WS_THICKFRAME` and `WS_MAXIMIZEBOX` removed); it preserves the normal client rectangle, not the frame or caption-button geometry. Minimization remains available. Borderless mode uses `WS_POPUP`, and restoring the frame restores the requested resizable policy. No synthetic non-client hit tests or system menu filtering. `tpl_win32_resize_test` checks native styles and client geometry; run it on Windows. The example starts without a custom icon or custom size constraints; O sets a demo icon, J toggles constraints, N toggles resizing. X11 delegates decoration to the window manager; Cocoa uses standard NSWindow style masks. Wayland requests server-side decoration when xdg-decoration is available. If absent or rejected, client-side decoration is still missing (including GNOME configurations requiring it). Mobile windows are host-owned.
 
 Run from the same toolchain environment as CLion. For a fresh diagnosis, select the correct compiler explicitly if necessary. `objdump -p .\cmake-build-fixed\tpl_example.exe | Select-String 'DLL Name|nanosleep64'` inspects direct PE imports. `libwinpthread-1.dll`, `libstdc++-6.dll` and `libgcc_s_*.dll` should not be direct imports in the intended static-runtime configuration. If other dependencies use shared compiler runtimes, inspect them too. `where.exe g++` and `g++ -v` identify the selected compiler; `g++ -print-file-name=libwinpthread.a` locates its static archive. See `docs/WINDOWS_RUNTIME.md`.
 
@@ -26,7 +28,7 @@ ctest --test-dir build --output-on-failure
 xvfb-run -a ./build/tpl_native_test
 ```
 
-Use `-DTPL_LINUX_BACKEND=WAYLAND` for xdg-shell. The Wayland window becomes visible when the renderer presents a buffer; input/clipboard and most protocols are not yet implemented. Use `-DTPL_XCB=OFF` with the default XCB selection to build headless only.
+Use `-DTPL_LINUX_BACKEND=WAYLAND` for xdg-shell. The Wayland window becomes visible when the renderer presents a buffer; basic keyboard, mouse, touch and output enumeration source is present; clipboard, advanced input and other protocols are incomplete. Use `-DTPL_XCB=OFF` with the default XCB selection to build headless only.
 
 ## Apple and Android (unverified integrations)
 
@@ -69,7 +71,7 @@ int main()
 }
 ```
 
-`update(window)` resets frame deltas, pumps native events and posted commands, publishes snapshots and returns `Result<bool>`: `true` for open, `false` for a close request or a destruction during the pump, and `std::unexpected(Status)` on failure. `update()` updates all windows and returns `Status`. For multiple windows, use one `update()` per application frame and query individual states. Use `begin_frame()` and `poll()` separately only if explicit control is required. No sleep is imposed by `update()`. The silent minimal example (`tpl_minimal_example`) calls native `wait(16)` to avoid busy looping. The default `tpl_example` is now the input diagnostic demo.
+`update(window)` resets frame deltas, pumps native events and posted commands, publishes snapshots and returns `Result<bool>`: `true` for open, `false` for a close request or a destruction during the pump, and `std::unexpected(Status)` on failure. `update()` updates all windows and returns `Status`. For multiple windows, use one `update()` per application frame and query individual states. Use `begin_frame()` and `poll()` separately only if explicit control is required. No sleep is imposed by `update()`. `tpl_example` is the single interactive diagnostic executable; automated tests and benchmarks remain separate.
 
 ## Error policy
 
@@ -94,7 +96,7 @@ The `error_name()` helper and `EventType::command_failed` from 0.2 were removed.
 
 `window_action(window, WindowAction::move, x, y)` and `window_action(window, WindowAction::fullscreen, 1)` are examples of the extended API. Opacity uses integer permille (0..1000). Unimplemented operations return `Error::unsupported`. On X11/Wayland, compositor requests are asynchronous, and a successful request is not confirmation that the window manager applied it. In XCB does not yet track confirmed maximized/fullscreen state. Cocoa position uses native bottom-left coordinates. Native Win32 coordinates depend on the application's DPI awareness setting. No universal DPI abstraction yet.
 
-`begin_frame()` clears retained events and deltas. `poll()` executes posted commands and publishes a copy for `snapshot()` only when snapshots are enabled. `post()` is thread-safe, asynchronous, not a synchronous dispatch; it does not wake the owner. Native mutators must be called on the owner thread. `events()`, `state()`, native handles, lifecycle and initialization are not general concurrent APIs. `wait()` is owner-only and is not suitable for mobile UI callbacks. No automatic error popups, logging, or fatal termination for ordinary returned errors. Explicit shutdown is required. Native handles are borrowed; on Cocoa/iOS `NativeHandle::window` represents a CAMetalLayer, on Wayland a wl_surface. Do not destroy them yourself.
+`begin_frame()` clears retained events and deltas. `poll()` executes posted commands and publishes a copy for `snapshot()` only when snapshots are enabled. `post()` is thread-safe, asynchronous, not a synchronous dispatch; it wakes the owner when waiting on supported desktop backends. Native mutators must be called on the owner thread. `events()`, `state()`, native handles, lifecycle and initialization are not general concurrent APIs. `wait()` is owner-only and is not suitable for mobile UI callbacks. No automatic error popups, logging, or fatal termination for ordinary returned errors. Explicit shutdown is required. Native handles are borrowed; on Cocoa/iOS `NativeHandle::window` represents a CAMetalLayer, on Wayland a wl_surface. Do not destroy them yourself.
 
 The library uses portable C++ and AutoVec-friendly algorithms, no manual SIMD/assembly. C++26 mode is available where toolchain supports it; implementation currently uses a C++23 subset. Optional compile-time enum reflection is available with a compatible compiler. Inline buffers grow when required; this is not a guarantee of zero allocations. No measured performance advantage over SDL yet.
 
@@ -104,11 +106,11 @@ Set `TPL_VULKAN=ON` to compile the adapter header against Vulkan SDK headers. Th
 
 ## Performance profiles and input example
 
-`TPL_THREADING=OFF` removes the owner-thread check and cross-thread command queue path; all access must then be confined to the owner thread. `TPL_SNAPSHOTS=OFF` removes automatic state publication. Use `state_view()` on the owner thread for a borrowed view without copying. An owner-thread view must not survive the next mutating owner call. Use `TPL_THREADING=ON -DTPL_SNAPSHOTS=OFF` for cross-thread posting without state copies. Commands still require the owner to pump; the API does not automatically wake or dispatch every operation. Use `EventMode::hybrid` for retained button/key transitions and aggregated movement. Use `EventMode::state` if only current state matters (individual button transitions are discarded).
+`TPL_THREADING=OFF` removes the owner-thread check and cross-thread command queue path; all access must then be confined to the owner thread. `TPL_SNAPSHOTS=OFF` removes automatic state publication. Use `state_view()` on the owner thread for a borrowed view without copying. An owner-thread view must not survive the next mutating owner call. Use `TPL_THREADING=ON -DTPL_SNAPSHOTS=OFF` for cross-thread posting without state copies. Commands still require the owner to pump; the API wakes an idle owner for queued commands, but does not automatically dispatch every operation. Use `EventMode::hybrid` for retained button/key transitions and aggregated movement. Use `EventMode::state` if only current state matters (individual button transitions are discarded).
 
-Run `tpl_example` (or `tpl_input_example`) for a diagnostic example with key presses/releases, mouse buttons and exact click coordinates, held button state, wheel, and optional gamepad reads. Common physical keys now use USB HID usage codes (`tpl::Key`); native mapping remains incomplete for uncommon keys and some platforms. Button event coordinates come from the native event rather than the most recent cursor position. The example prints only for diagnostics, waits up to 8 ms to avoid a busy loop, and samples gamepad slots; a production renderer should choose its own sampling/wait policy. The library does not log or impose a wait.
+Run `tpl_example` for the unified diagnostic demo. It prints every retained event (including physical key codes, mouse click coordinates, text, touch/pen attributes and window events), the connected device inventory, display geometry, and sampled gamepad state changes. Common physical keys use USB HID usage codes (`tpl::Key`); native mapping remains incomplete for uncommon keys and some platforms. Button event coordinates come from the native event rather than the most recent cursor position. The library itself does not log or impose a wait.
 
-`TPL_GAMEPAD=ON` adds the separate `tpl::Gamepads` module (`<tpl/gamepad.hpp>`). It supports Windows XInput, Linux evdev, Apple GameController (source only), and caller-supplied providers for mobile or custom devices. A disconnected Windows or previously opened Linux slot returns a successful state with `connected=false`. Call `refresh()` explicitly to rescan Linux devices and `count()` for the current number of slots. No scanning or pad polling happens in `Platform::update()`. `TPL_GAMEPAD=OFF` excludes the module. XInput uses a Windows system DLL; it does not require SDL or a MinGW runtime DLL. Actual Windows compilation and physical controllers have not yet been verified. Gamepad edge detection compares samples and can miss transitions between samples. Linux evdev uses standard axis mappings and kernel snapshots; device-specific remapping and full joystick/sensor support are missing. Apple rumble and stable device identity are not implemented.
+`TPL_GAMEPAD=ON` adds the separate `tpl::Gamepads` module (`<tpl/gamepad.hpp>`). It supports Windows XInput, Linux evdev, Apple GameController (source only), and caller-supplied providers for mobile or custom devices. A disconnected Windows or previously opened Linux slot returns a successful state with `connected=false`. Call `refresh()` explicitly to rescan Linux devices and `count()` for the current number of slots. No scanning or pad polling happens in `Platform::update()`. `TPL_GAMEPAD=OFF` excludes the module. XInput uses a Windows system DLL; it does not require SDL or a MinGW runtime DLL. Actual Windows compilation and physical controllers have not yet been verified. Gamepad edge detection compares samples and can miss transitions between samples. Linux evdev uses standard axis mappings, cached states and kernel snapshots only after queued input or initial connection; device-specific remapping and full joystick/sensor support are missing. Apple rumble and stable device identity are not implemented.
 
 ## Window extras (0.5.0)
 
@@ -123,7 +125,7 @@ pixels.fill(0xff2088ff);
 (void)platform.size_limits(window, {320, 200, 1920, 1080});
 ```
 
-All operations return typed status. Production code should inspect each status, especially `unsupported`. Images use straight-alpha numeric `0xAARRGGBB`. XCB custom cursor uses monochrome fallback; Win32 supports color. `tpl::ImageCursorAnimation` in `<tpl/image_cursor_animation.hpp>` uses caller-owned pixels/time and updates native cursors only when a frame changes; native cursor creation may allocate at transitions. One animation object per window/cursor. Run `tpl_window_features_example`: F1/F2/F3 request/cancel attention, F4/F5/F6/F7 select cursor or animation, F8/F9 show/clear taskbar progress (Win32), Escape exits.
+All operations return typed status. Production code should inspect each status, especially `unsupported`. Images use straight-alpha numeric `0xAARRGGBB`. XCB custom cursor uses monochrome fallback; Win32 supports color. `tpl::ImageCursorAnimation` in `<tpl/image_cursor_animation.hpp>` uses caller-owned pixels/time and updates native cursors only when a frame changes; native cursor creation may allocate at transitions. One animation object per window/cursor. In `tpl_example`: F1/F2/F3 request/cancel attention, F4/F5/F6/F7 select cursor or animation, F8/F9 show/clear taskbar progress (Win32), Escape exits.
 
 ## HID and reflection
 
@@ -132,3 +134,138 @@ All operations return typed status. Production code should inspect each status, 
 `TPL_REFLECTION=ON` requires GCC 16+ and C++26; enables `-freflection` and compile-time enum metadata in `<tpl/reflection.hpp>`. It is optional and not verified in the GCC 14.2 environment. It does not generate a native backend automatically.
 
 On Android, `<tpl/android_input.hpp>` translates a subset of NDK keyboard, pointer, touch and gamepad events supplied by a host. The host owns the activity, looper, device identity, hotplug and lifetime. Forward events after `begin_frame()` and before `poll()` so the frame's events are not cleared by `update()`. iOS still requires host event forwarding. See `docs/STATUS.md` for platform differences.
+
+## 0.6.0: performance, idle and desktop operations
+
+The active loop is nonblocking and does not wait, scan peripherals, format errors, or poll the clipboard:
+
+```cpp
+while (auto frame = platform.update(window)) {
+    if (!*frame) break;
+    // render
+}
+```
+
+For an event-driven tool, call `platform.wait()` after processing the frame, or `platform.wait(timeout_ms)` when you have a deadline. The library wakes on native desktop events and, in threaded builds, when a producer posts a command while the owner is waiting. The native wake signal is not sent by `post()` when the owner is actively rendering. A wait can return early (e.g. signal/OS message) and does not itself constitute a full update. On mobile the host owns waiting. Infinite headless waiting requires threading. `tpl_example` samples connected gamepads at approximately 8 ms and scans disconnected slots/devices approximately once per second. Press P to disable sampling and obtain indefinite idle with a static cursor and no other work. Cursor animation waits only until the next animation boundary. This diagnostic executable is not a rendering or idle benchmark.
+
+For performance-sensitive applications, configure **before** `add_subdirectory`:
+
+```cmake
+set(TPL_CXX_STANDARD 26 CACHE STRING "" FORCE)
+set(TPL_LTO ON CACHE BOOL "" FORCE)
+set(TPL_THREADING ON CACHE BOOL "" FORCE)
+set(TPL_SNAPSHOTS OFF CACHE BOOL "" FORCE)
+set(TPL_NO_EXCEPTIONS ON CACHE BOOL "" FORCE)
+# Optional, when the build host is also the only deployment target:
+# set(TPL_NATIVE_TUNING ON CACHE BOOL "" FORCE)
+add_subdirectory(tpl)
+target_link_libraries(MyEngine PRIVATE tpl::tpl)
+set_property(TARGET MyEngine PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+```
+
+Use a Release configuration. If all platform access is on the owner thread, `TPL_THREADING=OFF` also eliminates the command queue and native wake resources; snapshots must be disabled. With snapshots off, only owner-thread state views are valid, and cross-thread reads require application-managed synchronization. No blanket `always_inline`/fast-math/intrinsics are imposed. LTO enables cross-TU inlining; compiler cost models decide actual inlining and vectorization. `TPL_NATIVE_TUNING=ON` is optional and target-specific, not for cross-compiling or distributing generic binaries. Reflection remains optional on GCC 16+ and not tested here. Apple/Android default to C++23 compatibility, with C++26 selectable when the SDK/compiler supports it.
+
+`Config.timestamp_events=false` skips the library clock for events without a supplied timestamp. `Config.text_input=false` disables simple native text translation on supported backends (Win32/Cocoa). These are semantic opt-outs, not interchangeable with full input features. `Input::pressed` / `released` compare two caller-owned states; use the event stream for transitions that must not be missed between samples.
+
+New desktop operations (check each result):
+
+```cpp
+(void)platform.displays([](void*, const tpl::DisplayInfo& d) noexcept {
+    // d.bounds, d.pixel_width, d.pixel_height, d.refresh_hz, d.scale
+    return true; // return false to stop enumeration
+});
+auto geometry = platform.metrics(window);
+(void)platform.window_action(window, tpl::WindowAction::mouse_confine, 1);
+(void)platform.window_action(window, tpl::WindowAction::mouse_confine, 0);
+(void)platform.set_clipboard("Hello");
+```
+
+Clipboard reads: `request_clipboard()` on XCB starts an asynchronous UTF-8 selection transfer; call `update()`/`poll()` until `clipboard()` no longer returns `Error::not_ready`. Win32 and Cocoa read directly. `clipboard()` with empty span returns required byte count; then supply a caller-owned buffer. No NUL is appended. Data can change between size query and copy; retry `buffer_too_small`. The XCB implementation supports ordinary UTF8_STRING selections and TARGETS, not INCR, selection-manager persistence, HTML, images, PRIMARY or XDND. Clipboard ownership requires processing native events.
+
+`displays` and `display_modes` use non-owning callbacks (return false to stop). XCB currently enumerates X screens, not physical RandR monitors; XCB mode enumeration is unsupported. Wayland source uses wl_output, but no xdg-output/fractional scaling or work area query. A zero scale/refresh/size field may mean unknown. Coordinate systems are native; do not assume macOS bottom-left equals Win32 top-left. Display mode changes, HDR/VRR and exclusive fullscreen are not implemented by these new APIs.
+
+`WindowAction::accept_files` on Win32 enables shell file drops, delivered to `Config.drop_handler` with a transient UTF-8 path (valid only for the callback); do not mutate/reenter the platform in this or the display visitor callback. Win32 mouse confinement releases on focus loss or destruction. Win32 passthrough uses layered window styles and may affect Vulkan presentation; test before enabling. Cocoa passthrough uses ignoresMouseEvents. XCB confinement uses a pointer grab, not independent confinement. Advanced Wayland pointer constraints are not implemented.
+
+Touch/pen events retain the existing compact `Event` layout. `event.code` is contact ID; `pointer_attributes(event)` exposes optional pressure and tilt from `event.native` for these events. Win32 source handles WM_POINTER touch/pen, Android helper distinguishes stylus and touch, Wayland source provides basic multi-touch/cancel. Hardware validation and full gesture/stylus support are outstanding. Win32 and Cocoa simple text input emits Unicode scalars, not full IME composition. `HidDevice::info()` exposes available identifiers/report sizes; raw report descriptor reads currently implemented only on Linux.
+
+`tpl_example`: F10 lists displays, F11 copies a test string, F12 requests clipboard text; Win32 supports dropping files onto the example. Existing F1-F9 still exercise attention, cursor and taskbar features. Errors in the example are printed by the application, not by tpl. See STATUS.md for backend limits.
+
+## Single interactive example (0.6.2)
+
+`examples/example.cpp` is the only interactive demonstration source and `tpl_example` the only example target. Unit tests and benchmarks are unchanged and are not interactive examples. The demo prints all available event types, native device inventories, HID interface paths, display modes where supported, native window handles/geometry, and gamepad slot connections, buttons, sticks and triggers. It tries Raw Input, falling back only when unsupported. Diagnostics report unsupported operations instead of silently treating them as successful.
+
+The example includes only `<tpl/tpl.hpp>` and standard C++ headers. Native device inventory is now a public library feature: `<tpl/devices.hpp>` exposes `tpl::enumerate_devices()`, implemented in `src/devices.cpp` using Win32 Raw Input, Linux sysfs/udev and readable evdev capability queries, and macOS IOHID (independent of the optional raw HID transport). It returns structured borrowed `DeviceInfo` values and a typed `Status`. No logging, background enumeration, exclusive input grab, input write or persistent cache is performed. Call explicitly at startup or when a rescan is needed.
+
+```cpp
+#include <tpl/tpl.hpp>
+#include <cstdio>
+
+int main() {
+    auto status = tpl::enumerate_devices([](void*, const tpl::DeviceInfo& d) noexcept {
+        if (tpl::has_kind(d.kinds, tpl::DeviceKind::keyboard)) {
+            if (!d.path.empty())
+                std::printf("Keyboard: %.*s\n", int(d.path.size()), d.path.data());
+            else if (!d.name.empty())
+                std::printf("Keyboard: %.*s\n", int(d.name.size()), d.name.data());
+        }
+        return true;
+    });
+    return status ? 0 : 1;
+}
+```
+
+The callback sees transient string views; copy them if storing them after the callback. Missing metadata is an empty optional or view. Interface categories may overlap and classification is best-effort. The list is not a deduplicated physical-device count, and gamepad slot indices need not match device IDs. On Linux, permission restrictions can prevent evdev classification; sysfs/udev metadata is still consulted. Windows/macOS enumeration is source-only here. iOS/Android and other platforms without a device inventory adapter return `Error::unsupported`; existing mobile host integration is unchanged. The demo rescans on reported device-change events or 1/F13; not all backends deliver hotplug events. `Gamepads` and `enumerate_hid` remain separate optional APIs. There is no native OS code in `examples/example.cpp`.
+
+When `TPL_VULKAN=ON`, the public WSI header now contains only portable Vulkan core declarations and constexpr extension lists. The platform-specific `create_surface()` implementation is compiled in `src/vulkan.cpp` and linked through `tpl::tpl`; unlike earlier versions, this function is no longer header-only. No standalone iOS/Android example is produced; these still require a host app. A Wayland window needs a presented buffer to become visible. Optional Vulkan mode lists WSI extensions; no renderer or surface creation test is included.
+
+| Key | Action |
+|---|---|
+| F1–F3 | Brief attention, until focused, cancel |
+| F4–F7 | System, custom, animated, default cursor |
+| F8–F9 | Taskbar progress on/off |
+| F10 | Display inventory and modes |
+| F11–F12 | Copy and read clipboard |
+| 1 / F13 | Rescan devices |
+| 2 / S | Create/destroy or show/hide secondary window |
+| 3 / I | Geometry or held input state |
+| 4–9 / 0 | Fullscreen, border, minimize, maximize, restore, always on top, opacity |
+| R / T / M | Resize, title, move |
+| C / H / W / B | Confine, hide, warp, capture mouse |
+| N / U / F | Resizable, raise, focus |
+| P / V / L | Toggle pad sampling, test rumble, toggle mouse motion logging |
+| Escape | Exit |
+
+Window actions target the main window; events are tagged with their originating window ID. Drop files onto the window on backends supporting file drops. Only supported operations succeed. Device enumeration is an explicit cold library call; printing is demonstration-only. Neither is called by the library update path.
+
+## Native window appearance (0.6.5)
+
+The OS draws the title bar, frame and native controls. No custom renderer is involved.
+
+```cpp
+const auto w = platform.create({.title = "Example", .theme = tpl::Theme::system});
+if (w) {
+    // Check each returned Status in production code.
+    (void)platform.set_theme(*w, tpl::Theme::dark);
+    (void)platform.set_resizable(*w, false);
+    (void)platform.set_maximizable(*w, false);
+    (void)platform.set_minimizable(*w, true);
+    // Windows 11; unsupported on older systems/backends.
+    (void)platform.set_caption_color(*w, tpl::Rgb{28, 36, 50});
+    (void)platform.set_caption_text_color(*w, tpl::Rgb{240, 240, 240});
+    (void)platform.set_border_color(*w, tpl::Rgb{70, 85, 110});
+    (void)platform.set_corner_style(*w, tpl::CornerStyle::rounded);
+    (void)platform.set_backdrop(*w, tpl::Backdrop::mica);
+    // Restore the native default color:
+    (void)platform.set_caption_color(*w);
+}
+```
+
+- `Theme::system` is the default. Windows opts into the native DWM titlebar theme according to the user's application theme and responds to settings notifications. High contrast takes precedence over requested dark/light mode. On Windows 10 the dark attribute is best-effort (including a legacy compatibility fallback); the documented modern attribute is supported on Windows 11. Explicit requests report unsupported or native errors. Default creation does not fail merely because dark-mode support is missing. This changes decorations, not the Vulkan-rendered client area.
+- Win32 retains `WS_THICKFRAME` for bordered windows with resize disabled, changes the maximize flag while retaining the minimize flag, and suppresses ordinary edge hit tests and native resize/maximize system commands. Unlike 0.6.3, the resize-policy toggle never recomputes or sets the window position/size: it uses `SWP_NOMOVE | SWP_NOSIZE` on style changes. `set_resizable(false)` disables user resizing and effective user maximization; the separate maximize setting is remembered and restored when resizing is enabled again. Programmatic `resize()` remains available. Shell Snap, accessibility commands and visual invariance across Windows versions/DPI settings need real desktop testing; no custom non-client painting or interception of all window-manager geometry changes is attempted. If both caption buttons are disabled, the OS may remove them. Explicit border/fullscreen changes intentionally change decorations.
+- macOS uses the native AppKit appearance and style/button APIs; no custom chrome. Native green zoom/fullscreen behavior is platform-specific. Linux uses native window manager/compositor appearance; no universal per-window light/dark override or independent caption-button protocol is implemented. Unsupported runtime options and non-default creation options are rejected explicitly. Android/iOS remain host-owned and unchanged.
+- DWM caption/text/border colors and corner preferences require supported Windows 11 versions. Backdrop types require Windows 11 build 22621 or later. A successful backdrop request does not guarantee a visible effect in an opaque Vulkan client area. System theme changes never redraw application contents.
+- Demo shortcuts: N resize lock; D cycle system/light/dark; X maximize permission; Z minimize permission; Y set/reset native caption/text/border colors; K cycle corners; Q cycle backdrop. Only the single portable example is interactive. The example uses public `tpl` APIs, not system headers.
+
+The new appearance setters are owner-thread operations, not automatic per-frame work. Native source for Windows and macOS is not verified by the Linux tests.
+
+References: https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-windows-themes ; https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute ; https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest ; https://developer.apple.com/documentation/appkit/nsappearance .

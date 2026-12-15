@@ -30,14 +30,19 @@ Axis axis(int fd,unsigned code){input_absinfo info{};if(ioctl(fd,EVIOCGABS(code)
 std::int16_t signed_axis(Axis a,bool invert=false){if(!a.valid)return 0;auto v=std::clamp<std::int64_t>(a.value,a.min,a.max);auto center=(std::int64_t(a.min)+a.max+1)/2;std::int64_t s=v>=center?(v-center)*32767/std::max<std::int64_t>(1,a.max-center):(v-center)*32768/std::max<std::int64_t>(1,center-a.min);if(invert)s=std::clamp<std::int64_t>(-s,-32768,32767);return static_cast<std::int16_t>(s);}
 std::uint8_t trigger(Axis a){if(!a.valid)return 0;return static_cast<std::uint8_t>((std::clamp<std::int64_t>(a.value,a.min,a.max)-a.min)*255/(std::int64_t(a.max)-a.min));}
 void close_pad(Pad& p){if(p.fd>=0){if(p.effect>=0)ioctl(p.fd,EVIOCRMFF,p.effect);::close(p.fd);}p.fd=-1;p.effect=-1;p.state={};}
-Result<GamepadState> sample(Pad& p){if(p.fd<0)return GamepadState{};Keys k{};if(ioctl(p.fd,EVIOCGKEY(sizeof(k)),k.data())<0){auto e=errno;if(e==ENODEV||e==EIO||e==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,e});}
+Result<GamepadState> sample(Pad& p){if(p.fd<0)return GamepadState{};
+ // Consume pending evdev input before snapshotting. No axis ioctls for unchanged devices.
+ input_event events[64];bool changed=!p.state.connected;
+ for(unsigned batch=0;batch<8;++batch){auto bytes=::read(p.fd,events,sizeof events);if(bytes>0){changed=true; if(bytes<static_cast<ssize_t>(sizeof events))break;continue;}if(bytes==0){close_pad(p);return GamepadState{};}if(errno==EINTR)continue;if(errno==EAGAIN||errno==EWOULDBLOCK)break;if(errno==ENODEV||errno==EIO||errno==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,errno});}
+ if(!changed)return p.state;
+ Keys k{};if(ioctl(p.fd,EVIOCGKEY(sizeof(k)),k.data())<0){auto e=errno;if(e==ENODEV||e==EIO||e==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,e});}
  // Query kernel state, including initial held inputs; avoid lost edges after evdev queue overflow.
  GamepadState s{};s.connected=true;auto add=[&](unsigned key,PadButton b){if(bit(k,key))s.buttons|=static_cast<std::uint16_t>(b);};
  add(BTN_SOUTH,PadButton::a);add(BTN_EAST,PadButton::b);add(BTN_WEST,PadButton::x);add(BTN_NORTH,PadButton::y);add(BTN_TL,PadButton::left_shoulder);add(BTN_TR,PadButton::right_shoulder);add(BTN_SELECT,PadButton::back);add(BTN_START,PadButton::start);add(BTN_THUMBL,PadButton::left_stick);add(BTN_THUMBR,PadButton::right_stick);add(BTN_DPAD_UP,PadButton::up);add(BTN_DPAD_DOWN,PadButton::down);add(BTN_DPAD_LEFT,PadButton::left);add(BTN_DPAD_RIGHT,PadButton::right);
  auto hx=axis(p.fd,ABS_HAT0X),hy=axis(p.fd,ABS_HAT0Y);if(hx.valid&&hx.value<0)s.buttons|=4;if(hx.valid&&hx.value>0)s.buttons|=8;if(hy.valid&&hy.value<0)s.buttons|=1;if(hy.valid&&hy.value>0)s.buttons|=2;
  s.lx=signed_axis(axis(p.fd,ABS_X));s.ly=signed_axis(axis(p.fd,ABS_Y),true);s.rx=signed_axis(axis(p.fd,ABS_RX));s.ry=signed_axis(axis(p.fd,ABS_RY),true);s.lt=trigger(axis(p.fd,ABS_Z));s.rt=trigger(axis(p.fd,ABS_RZ));if(bit(k,BTN_TL2))s.lt=255;if(bit(k,BTN_TR2))s.rt=255;
  s.packet=p.state.packet+(!p.state.connected||s.buttons!=p.state.buttons||s.lx!=p.state.lx||s.ly!=p.state.ly||s.rx!=p.state.rx||s.ry!=p.state.ry||s.lt!=p.state.lt||s.rt!=p.state.rt);p.state=s;
- input_event events[64];for(unsigned batch=0;batch<4;++batch)if(::read(p.fd,events,sizeof(events))!=sizeof(events))break;return s;
+ return s;
 }
 }
 #endif

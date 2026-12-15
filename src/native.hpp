@@ -3,7 +3,7 @@
 namespace tpl::detail {
 struct NativeOps {
     static void*& data(Platform& p) noexcept{return p.native_;}
-    static Config config(Platform& p) noexcept{return p.config_;}
+    static const Config& config(Platform& p) noexcept{return p.config_;}
     static void bind(Platform& p,Window id,std::uintptr_t n) noexcept {if(auto* r=p.find(id))r->native=n;}
     static Window lookup(Platform& p,std::uintptr_t n) noexcept {for(auto& r:p.windows_.view())if(r.native==n)return r.state.id;return 0;}
     static void event(Platform& p,Event e) noexcept {auto s=p.emit(e);if(!s)p.report_async({s,e.window,AsyncSource::native_event,{},e.type});}
@@ -18,6 +18,7 @@ struct NativeOps {
     static void* connection(Platform&) noexcept;
     static std::uintptr_t surface_handle(Platform&,std::uintptr_t) noexcept;
     static Status action(Platform&,std::uintptr_t,WindowAction,std::int32_t,std::int32_t) noexcept;
+    static Status appearance(Platform&,std::uintptr_t,AppearanceAttribute,std::uint32_t) noexcept;
     static Status icon(Platform&,std::uintptr_t,ImageView) noexcept;
     static Status cursor(Platform&,std::uintptr_t,SystemCursor) noexcept;
     static Status cursor(Platform&,std::uintptr_t,ImageView,std::uint32_t,std::uint32_t) noexcept;
@@ -28,6 +29,22 @@ struct NativeOps {
     static Status attach(Platform&,Window,MobileSurface) noexcept;
     static Status detach(Platform&,Window) noexcept;
     static Status wait(Platform&,std::uint32_t) noexcept;
+    static Status displays(Platform&,DisplayVisitor,void*) noexcept;
+    static Status modes(Platform&,std::uintptr_t,ModeVisitor,void*) noexcept;
+    static Result<WindowMetrics> metrics(Platform&,std::uintptr_t) noexcept;
+    static Status set_clipboard(Platform&,std::string_view) noexcept;
+    static Status request_clipboard(Platform&) noexcept;
+    static Result<std::size_t> clipboard(Platform&,std::span<char>) noexcept;
+    static Status wake_init(Platform&) noexcept;
+    static void wake_shutdown(Platform&) noexcept;
+    static Status wake_signal(Platform&) noexcept;
+    static void wake_reset(Platform&) noexcept;
+    static std::intptr_t wake_handle(Platform& p) noexcept {return p.wake_read_;}
+    static Status wait_fd(Platform&,int fd,short events,std::uint32_t) noexcept;
+    static Status wait_headless(Platform&,std::uint32_t) noexcept;
+#if defined(TPL_NATIVE_COCOA)
+    static void wake_cocoa() noexcept;
+#endif
     static std::uintptr_t handle(Platform& p,Window w) noexcept {auto* r=p.find(w);return r?r->native:0;}
     static Record* record(Platform& p,std::uintptr_t n) noexcept {return p.find(lookup(p,n));}
     static bool has_window(Platform& p) noexcept {return p.windows_.size()!=0;}

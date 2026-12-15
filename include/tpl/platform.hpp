@@ -8,6 +8,7 @@
 #include <limits>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -27,20 +28,33 @@ inline constexpr bool threading_enabled = TPL_THREADING != 0;
 inline constexpr bool snapshots_enabled = TPL_SNAPSHOTS != 0;
 
 enum class Backend : std::uint8_t { automatic, headless, win32, xcb, wayland, cocoa, android, uikit };
-enum class Error : std::uint8_t { none, not_initialized, already_initialized, unsupported, wrong_thread, invalid_argument, invalid_window, out_of_memory, native_failure, id_exhausted, reentrant_call };
+enum class Error : std::uint8_t { none, not_initialized, already_initialized, unsupported, wrong_thread, invalid_argument, invalid_window, out_of_memory, native_failure, id_exhausted, reentrant_call, buffer_too_small, not_ready };
 struct Status { Error code{}; std::int64_t native{}; constexpr explicit operator bool() const noexcept { return code == Error::none; } };
 template<class T> using Result = std::expected<T, Status>;
 using Window = std::uint64_t;
-enum class EventType : std::uint8_t { close_requested, resized, moved, focus_gained, focus_lost, key_down, key_up, mouse_move, mouse_down, mouse_up, scroll, raw_mouse, text, minimized=13, maximized, restored, pixel_resized, surface_lost, surface_available, shown, hidden, fullscreen_changed, exposed, mouse_enter, mouse_leave, dpi_changed, display_changed, touch_down, touch_up, touch_move, pen_down, pen_up, pen_move };
+enum class EventType : std::uint8_t { close_requested, resized, moved, focus_gained, focus_lost, key_down, key_up, mouse_move, mouse_down, mouse_up, scroll, raw_mouse, text, minimized=13, maximized, restored, pixel_resized, surface_lost, surface_available, shown, hidden, fullscreen_changed, exposed, mouse_enter, mouse_leave, dpi_changed, display_changed, touch_down, touch_up, touch_move, pen_down, pen_up, pen_move, device_changed, clipboard_changed, touch_cancel, pen_cancel };
 // Mouse button events contain the cursor position at the time of the event (a,b), in window coordinates.
 struct Event { EventType type{}; Window window{}; std::uint64_t time_ns{}; std::int32_t a{},b{}; std::uint32_t code{}; std::int64_t native{}; };
 static_assert(std::is_trivially_copyable_v<Event>);
+// For touch/pen events, code is the contact ID and native stores optional pressure and tilt.
+// Pressure is 0..65535; tilt is in hundredths of degrees. Flags distinguish unsupported values.
+struct PointerAttributes {std::uint16_t pressure{};std::int16_t tilt_x{},tilt_y{};bool has_pressure{},has_tilt{};};
+[[nodiscard]] constexpr std::int64_t pack_pointer(PointerAttributes a) noexcept {
+    return static_cast<std::int64_t>(std::uint64_t(a.pressure)|(std::uint64_t(static_cast<std::uint16_t>(a.tilt_x))<<16)|(std::uint64_t(static_cast<std::uint16_t>(a.tilt_y))<<32)|(std::uint64_t(a.has_pressure)<<48)|(std::uint64_t(a.has_tilt)<<49));
+}
+[[nodiscard]] constexpr PointerAttributes pointer_attributes(const Event& e) noexcept {
+    auto v=static_cast<std::uint64_t>(e.native);return {static_cast<std::uint16_t>(v),static_cast<std::int16_t>(v>>16),static_cast<std::int16_t>(v>>32),bool(v&(1ull<<48)),bool(v&(1ull<<49))};
+}
 enum class MouseButton : std::uint8_t { left, middle, right, x1, x2 };
 enum class EventMode : std::uint8_t { state, events, hybrid };
 struct Input { std::array<std::uint64_t,8> keys{}; std::uint32_t buttons{}; std::int32_t x{},y{}; std::int64_t dx{},dy{},wheel_x{},wheel_y{}; bool focused{};
     [[nodiscard]] constexpr bool button(MouseButton b) const noexcept { const auto k=static_cast<unsigned>(b); return k<32 && (buttons & (std::uint32_t{1}<<k)); }
     [[nodiscard]] constexpr bool key(Key k) const noexcept {return k!=Key::unknown && key(static_cast<std::uint32_t>(k));}
     [[nodiscard]] constexpr bool key(std::uint32_t k) const noexcept { return k<512 && (keys[k/64] & (std::uint64_t{1}<<(k%64))); }
+    [[nodiscard]] constexpr bool pressed(Key k,const Input& previous) const noexcept {return key(k)&&!previous.key(k);}
+    [[nodiscard]] constexpr bool released(Key k,const Input& previous) const noexcept {return !key(k)&&previous.key(k);}
+    [[nodiscard]] constexpr bool pressed(MouseButton b,const Input& previous) const noexcept {return button(b)&&!previous.button(b);}
+    [[nodiscard]] constexpr bool released(MouseButton b,const Input& previous) const noexcept {return !button(b)&&previous.button(b);}
 };
 enum class ProgressState : std::uint8_t { none, indeterminate, normal, error, paused };
 enum class Attention : std::uint8_t { cancel, brief, until_focused };
@@ -48,8 +62,22 @@ enum class SystemCursor : std::uint8_t { arrow, text, wait, crosshair, hand, res
 // Straight-alpha pixels in numeric 0xAARRGGBB order, independent of host byte order.
 struct ImageView { std::span<const std::uint32_t> pixels; std::uint32_t width{},height{}; [[nodiscard]] constexpr bool valid() const noexcept {return width&&height&&width<=32767&&height<=32767&&pixels.size()==std::uint64_t(width)*height;} };
 struct SizeLimits {std::uint32_t min_width{},min_height{},max_width{},max_height{};};
-enum class WindowAction : std::uint8_t { move, minimize, maximize, restore, raise, bordered, resizable, always_on_top, fullscreen, opacity, mouse_capture };
-struct WindowDesc { std::string_view title="tpl"; std::uint32_t width=1280,height=720; bool visible=true,resizable=true; };
+enum class WindowAction : std::uint8_t { move, minimize, maximize, restore, raise, bordered, resizable, always_on_top, fullscreen, opacity, mouse_capture, mouse_passthrough, mouse_confine, focus, accept_files, maximizable, minimizable };
+// Native non-client appearance only; never draws the application contents.
+enum class Theme : std::uint8_t { system, light, dark };
+enum class CornerStyle : std::uint8_t { system, square, rounded, small_rounded };
+enum class Backdrop : std::uint8_t { system, none, mica, acrylic, mica_alt };
+struct Rgb { std::uint8_t r{},g{},b{}; };
+struct Rect {std::int32_t x{},y{};std::uint32_t width{},height{};};
+struct DisplayInfo {std::uintptr_t id{};Rect bounds{},work_area{};std::uint32_t pixel_width{},pixel_height{};float refresh_hz{},scale{};bool primary{};};
+struct DisplayMode {std::uint32_t width{},height{},bits_per_pixel{};float refresh_hz{};};
+using DisplayVisitor=bool(*)(void*,const DisplayInfo&) noexcept;
+using ModeVisitor=bool(*)(void*,const DisplayMode&) noexcept;
+// Native window metrics. Coordinates follow the backend's desktop coordinate system.
+struct WindowMetrics {Rect client{},frame{};float scale{};};
+// File paths are transient UTF-8 views, valid only during the explicitly registered callback.
+using DropHandler=void(*)(void*,Window,std::string_view) noexcept;
+struct WindowDesc { std::string_view title="tpl"; std::uint32_t width=1280,height=720; bool visible=true,resizable=true; Theme theme=Theme::system; bool maximizable=true,minimizable=true; };
 struct WindowState { Window id{}; std::uint32_t width{},height{}; bool close_requested{},visible{}; Input input{}; std::int32_t x{},y{}; std::uint32_t pixel_width{},pixel_height{}; bool minimized{},maximized{},fullscreen{}; };
 struct NativeHandle { Backend backend{}; void* connection{}; std::uintptr_t window{}; };
 // Mobile: host passes its current native window or CAMetalLayer, on the UI/owner thread.
@@ -61,7 +89,7 @@ struct Command { CommandType type{}; Window window{}; std::uint32_t width{},heig
 enum class AsyncSource : std::uint8_t { native_event, posted_command };
 struct AsyncError { Status status{}; Window window{}; AsyncSource source{}; CommandType command{}; EventType event{}; };
 using ErrorHandler = void (*)(void* context, AsyncError error) noexcept;
-struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; };
+struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; bool timestamp_events=true; bool text_input=true; DropHandler drop_handler=nullptr; void* drop_context=nullptr; };
 namespace detail {
 // No throwing allocation, no fixed capacity. Allocates only on growth.
 template<class T, std::size_t Inline=0> requires std::is_trivially_copyable_v<T>
@@ -78,6 +106,7 @@ public:
         if(size_) std::copy_n(p_,size_,p); if(!local())delete[] p_; p_=p;cap_=n;return true;
     }
     bool push(T t) noexcept { if(size_==cap_){ auto n=cap_>std::numeric_limits<std::size_t>::max()/2?cap_+1:std::max<std::size_t>(8,cap_*2);if(n<=cap_||!reserve(n))return false;} p_[size_++]=t; return true; }
+    bool assign(std::span<const T> values) noexcept {if(!reserve(values.size()))return false;if(!values.empty())std::copy(values.begin(),values.end(),p_);size_=values.size();return true;}
     void clear() noexcept {size_=0;} void erase(std::size_t i) noexcept {if(i<size_){p_[i]=p_[--size_];}}
     std::span<T> view() noexcept {return {p_,size_};} std::span<const T> view() const noexcept {return {p_,size_};}
     std::size_t size() const noexcept{return size_;} T& operator[](std::size_t i) noexcept{return p_[i];}
@@ -94,7 +123,8 @@ public:
         std::copy_n(p_,size_,b.inline_.data());p_=b.p_;cap_=b.cap_;b.p_=b.inline_.data();b.cap_=Inline;std::swap(size_,b.size_);
     }
 };
-struct Record { WindowState state{}; std::uintptr_t native{}; std::array<std::int64_t,8> native_saved{}; std::uintptr_t icon{},cursor{}; bool cursor_override{},cursor_owned{}; SizeLimits limits{}; };
+struct Record { WindowState state{}; std::uintptr_t native{}; std::array<std::int64_t,8> native_saved{}; std::uintptr_t icon{},cursor{}; bool cursor_override{},cursor_owned{}; SizeLimits limits{}; std::uint16_t high_surrogate{}; bool mouse_inside{},confined{},passthrough{},passthrough_layered{},native_bordered=true,native_resizable=true,native_maximizable=true,native_minimizable=true; Theme theme=Theme::system; };
+enum class AppearanceAttribute : std::uint8_t { theme, caption_color, caption_text_color, border_color, corners, backdrop };
 struct NativeOps;
 struct NullMutex { void lock() noexcept {} void unlock() noexcept {} };
 using CommandMutex = std::conditional_t<threading_enabled, std::mutex, NullMutex>;
@@ -109,6 +139,8 @@ class Platform {
     std::atomic<bool> pending_ready_{false};
     [[no_unique_address]] detail::SnapshotMutex snapshot_mutex_; detail::Buffer<WindowState,snapshots_enabled?4:0> snapshots_;
     bool accepting_{};
+    // Native wake resources only allocated when threading is enabled. Protected by command_mutex_.
+    std::intptr_t wake_read_=-1,wake_write_=-1; bool waiting_{};
     // Points only to a local status during an active poll, never stores a last error.
     Status* active_poll_error_{};
     void report_async(AsyncError) noexcept;
@@ -120,6 +152,7 @@ class Platform {
     Status emit(Event) noexcept;
     Status emit(detail::Record&,Event) noexcept;
     Status execute(Command) noexcept;
+    Status appearance(Window,detail::AppearanceAttribute,std::uint32_t) noexcept;
 public:
     Platform()=default; Platform(const Platform&)=delete; Platform& operator=(const Platform&)=delete;
     // Explicit shutdown on owner thread is required before destruction.
@@ -133,18 +166,37 @@ public:
     [[nodiscard]] Status title(Window,std::string_view) noexcept;
     // a,b are coordinates for move, a is bool for flag operations, or opacity in 0..1000.
     [[nodiscard]] Status window_action(Window,WindowAction,std::int32_t a=0,std::int32_t b=0) noexcept;
+    // Owner-thread native settings. Unsupported options return a typed error.
+    [[nodiscard]] Status set_resizable(Window w,bool enabled) noexcept {return window_action(w,WindowAction::resizable,enabled);}
+    [[nodiscard]] Status set_maximizable(Window w,bool enabled) noexcept {return window_action(w,WindowAction::maximizable,enabled);}
+    [[nodiscard]] Status set_minimizable(Window w,bool enabled) noexcept {return window_action(w,WindowAction::minimizable,enabled);}
+    [[nodiscard]] Status set_theme(Window,Theme) noexcept;
+    [[nodiscard]] Status set_caption_color(Window,std::optional<Rgb> = std::nullopt) noexcept;
+    [[nodiscard]] Status set_caption_text_color(Window,std::optional<Rgb> = std::nullopt) noexcept;
+    [[nodiscard]] Status set_border_color(Window,std::optional<Rgb> = std::nullopt) noexcept;
+    [[nodiscard]] Status set_corner_style(Window,CornerStyle) noexcept;
+    [[nodiscard]] Status set_backdrop(Window,Backdrop) noexcept;
     [[nodiscard]] Status set_icon(Window,ImageView) noexcept;
     [[nodiscard]] Status set_cursor(Window,SystemCursor) noexcept;
     [[nodiscard]] Status set_cursor(Window,ImageView,std::uint32_t hot_x,std::uint32_t hot_y) noexcept;
     [[nodiscard]] Status flash(Window,Attention=Attention::brief) noexcept;
     [[nodiscard]] Status taskbar_progress(Window,ProgressState,std::uint32_t permille=0) noexcept;
+    [[nodiscard]] Status displays(DisplayVisitor,void* context=nullptr) noexcept;
+    [[nodiscard]] Status display_modes(std::uintptr_t display,ModeVisitor,void* context=nullptr) noexcept;
+    [[nodiscard]] Result<WindowMetrics> metrics(Window) noexcept;
+    // UTF-8 clipboard text; size excludes terminating NUL. Empty destination queries required bytes.
+    // No implicit allocation in the public API. Unsupported backends return an error.
+    [[nodiscard]] Status set_clipboard(std::string_view) noexcept;
+    // XCB: starts asynchronous transfer; pump events before reading. Other supported platforms read directly.
+    [[nodiscard]] Status request_clipboard() noexcept;
+    [[nodiscard]] Result<std::size_t> clipboard(std::span<char> destination={}) noexcept;
     [[nodiscard]] Status size_limits(Window,SizeLimits) noexcept;
     [[nodiscard]] Status warp_cursor(Window,std::int32_t x,std::int32_t y) noexcept;
     [[nodiscard]] Status attach_surface(Window,MobileSurface) noexcept;
     [[nodiscard]] Status detach_surface(Window) noexcept;
     // Host lifecycle/input forwarding on mobile; owner-thread only.
     [[nodiscard]] Status feed_mobile_event(Event) noexcept;
-    [[nodiscard]] Status wait(std::uint32_t milliseconds) noexcept;
+    [[nodiscard]] Status wait(std::uint32_t milliseconds=std::numeric_limits<std::uint32_t>::max()) noexcept;
     [[nodiscard]] Status begin_frame() noexcept;
     [[nodiscard]] Status poll() noexcept;
     // Reset per-frame deltas, pump events/commands, publish snapshots.

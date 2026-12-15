@@ -6,6 +6,9 @@
 #include <windows.h>
 #endif
 namespace tpl::detail {
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_COCOA)
+Status NativeOps::appearance(Platform&,std::uintptr_t,AppearanceAttribute,std::uint32_t) noexcept{return {Error::unsupported};}
+#endif
 #if !defined(TPL_NATIVE_COCOA) && !defined(TPL_NATIVE_WAYLAND)
 std::uintptr_t NativeOps::surface_handle(Platform&,std::uintptr_t w) noexcept{return w;}
 #endif
@@ -40,4 +43,26 @@ Status NativeOps::limits(Platform&,std::uintptr_t,SizeLimits) noexcept{return {E
 
 #if !defined(TPL_NATIVE_WIN32)
 namespace tpl::detail {Status NativeOps::progress(Platform&,std::uintptr_t,ProgressState,std::uint32_t) noexcept{return {Error::unsupported};}}
+#endif
+
+namespace tpl::detail {
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_XCB) && !defined(TPL_NATIVE_COCOA) && !defined(TPL_NATIVE_WAYLAND)
+Status NativeOps::displays(Platform&,DisplayVisitor,void*) noexcept{return {Error::unsupported};}
+Status NativeOps::modes(Platform&,std::uintptr_t,ModeVisitor,void*) noexcept{return {Error::unsupported};}
+Result<WindowMetrics> NativeOps::metrics(Platform&,std::uintptr_t) noexcept{return std::unexpected(Status{Error::unsupported});}
+#endif
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_COCOA) && !defined(TPL_NATIVE_XCB)
+Status NativeOps::set_clipboard(Platform&,std::string_view) noexcept{return {Error::unsupported};}
+Result<std::size_t> NativeOps::clipboard(Platform&,std::span<char>) noexcept{return std::unexpected(Status{Error::unsupported});}
+#endif
+}
+
+#if !defined(TPL_NATIVE_XCB)
+namespace tpl::detail {Status NativeOps::request_clipboard(Platform&) noexcept {
+#if defined(TPL_NATIVE_WIN32) || defined(TPL_NATIVE_COCOA)
+return {};
+#else
+return {Error::unsupported};
+#endif
+}}
 #endif

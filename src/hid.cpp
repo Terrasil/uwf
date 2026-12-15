@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <hidsdi.h>
+#include <hidpi.h>
 #include <setupapi.h>
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <fcntl.h>
@@ -116,4 +117,25 @@ Status enumerate_hid(HidVisitor visitor,void* context) noexcept {if(!visitor)ret
 #endif
 }
 
+}
+
+namespace tpl {
+Result<HidInfo> HidDevice::info() const noexcept {if(!is_open())return std::unexpected(Status{Error::not_initialized});HidInfo info{};
+#if defined(_WIN32)
+ auto h=reinterpret_cast<HANDLE>(handle_);HIDD_ATTRIBUTES attrs{};attrs.Size=sizeof(attrs);if(!HidD_GetAttributes(h,&attrs))return std::unexpected(Status{Error::native_failure,GetLastError()});info.vendor_id=attrs.VendorID;info.product_id=attrs.ProductID;info.version=attrs.VersionNumber;PHIDP_PREPARSED_DATA pp{};if(HidD_GetPreparsedData(h,&pp)){HIDP_CAPS caps{};if(HidP_GetCaps(pp,&caps)==HIDP_STATUS_SUCCESS){info.usage_page=caps.UsagePage;info.usage=caps.Usage;info.input_report_bytes=caps.InputReportByteLength;info.output_report_bytes=caps.OutputReportByteLength;info.feature_report_bytes=caps.FeatureReportByteLength;}HidD_FreePreparsedData(pp);}return info;
+#elif defined(__linux__) && !defined(__ANDROID__)
+ auto fd=static_cast<int>(handle_);hidraw_devinfo raw{};if(ioctl(fd,HIDIOCGRAWINFO,&raw)<0)return std::unexpected(Status{Error::native_failure,errno});info.vendor_id=static_cast<uint16_t>(raw.vendor);info.product_id=static_cast<uint16_t>(raw.product);info.bus=raw.bustype;int n=0;if(ioctl(fd,HIDIOCGRDESCSIZE,&n)==0&&n>=0)info.descriptor_bytes=n;return info;
+#elif defined(TPL_MAC_HID)
+ auto device=reinterpret_cast<IOHIDDeviceRef>(handle_);auto number=[&](CFStringRef key){int value=0;auto v=IOHIDDeviceGetProperty(device,key);if(v&&CFGetTypeID(v)==CFNumberGetTypeID())CFNumberGetValue(static_cast<CFNumberRef>(v),kCFNumberIntType,&value);return value;};info.vendor_id=static_cast<uint16_t>(number(CFSTR("VendorID")));info.product_id=static_cast<uint16_t>(number(CFSTR("ProductID")));info.version=static_cast<uint16_t>(number(CFSTR("VersionNumber")));info.usage_page=static_cast<uint16_t>(number(CFSTR("PrimaryUsagePage")));info.usage=static_cast<uint16_t>(number(CFSTR("PrimaryUsage")));return info;
+#else
+ return std::unexpected(Status{Error::unsupported});
+#endif
+}
+Result<std::size_t> HidDevice::report_descriptor(std::span<std::byte> destination) const noexcept {if(!is_open())return std::unexpected(Status{Error::not_initialized});
+#if defined(__linux__) && !defined(__ANDROID__)
+ auto fd=static_cast<int>(handle_);int n=0;if(ioctl(fd,HIDIOCGRDESCSIZE,&n)<0)return std::unexpected(Status{Error::native_failure,errno});if(n<0||n>HID_MAX_DESCRIPTOR_SIZE)return std::unexpected(Status{Error::native_failure});if(destination.empty())return static_cast<std::size_t>(n);if(destination.size()<static_cast<std::size_t>(n))return std::unexpected(Status{Error::buffer_too_small,n});hidraw_report_descriptor descriptor{};descriptor.size=n;if(ioctl(fd,HIDIOCGRDESC,&descriptor)<0)return std::unexpected(Status{Error::native_failure,errno});if(descriptor.size>destination.size()||descriptor.size>HID_MAX_DESCRIPTOR_SIZE)return std::unexpected(Status{Error::native_failure});std::memcpy(destination.data(),descriptor.value,descriptor.size);return static_cast<std::size_t>(descriptor.size);
+#else
+ (void)destination;return std::unexpected(Status{Error::unsupported});
+#endif
+}
 }

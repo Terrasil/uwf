@@ -1,38 +1,46 @@
-# Status 0.5.1
+# Status 0.6.5
 
-Development release. Not SDL3 feature parity. Only Linux x86-64 (GCC 14.2) core and XCB tested in this environment. Source on other platforms is unverified. No physical peripheral tests. `unsupported` is returned instead of pretending an absent native operation succeeded. Headless explicitly simulates selected operations.
+Development release, not SDL3 feature parity. Version 0.6.5 adds native per-window appearance API and Win32 stable-frame resize policy. Win32 uses DWM and native command/hit-test filtering (no custom decoration rendering); Cocoa uses NSAppearance. Windows and macOS changes are source-only and not yet verified by a native compiler or desktop. The previous Wayland decoration limitation remains. Version 0.6.4 replaces the experimental Win32 resize lock with native styles, preserves client geometry on ordinary frame changes, removes demo startup icon and size constraints, and requests Wayland compositor decorations via optional xdg-decoration. No client-side decoration fallback is provided. Win32 and Wayland source changes remain unverified on their native platforms. X11 and Cocoa already use native window-manager/AppKit decorations; mobile windows remain host-owned. Version 0.6.2 moves native device inventory into the public library API and isolates native Vulkan WSI headers in its implementation. It does not claim new window/input backend coverage. Linux x86-64/GCC 14.2 core and XCB are tested; Windows, Wayland, Apple and Android source paths and physical peripherals remain unverified. C++26 mode builds locally using the supported C++23 subset. Full GCC 16 reflection, additional CPU architectures and actual Vulkan WSI are unverified. Unsupported operations return a typed error, not success.
 
 | Feature | Win32 | XCB | Wayland | macOS | iOS | Android |
 |---|---|---|---|---|---|---|
-| Window creation/basic operations | source | tested basics | source partial | source | host attach | host attach |
-| Position, size, fullscreen, minimize/maximize | source | tested basics/EWMH requests | restricted source | source | host | host |
-| Window icon | color source | property tested | missing | application icon source | app bundle | app resources |
-| System cursor | source | tested | missing | subset source | missing | missing |
-| Custom cursor | color source | monochrome tested | missing | color source | missing | missing |
-| Cursor animation | caller-driven source | tested helper, mono | missing | caller-driven source | missing | missing |
-| Attention / flash | native source | EWMH request tested, WM behavior unverified | missing | Dock request source, cancel missing | missing | missing |
+| Native theme selection | DWM source | system WM only | system compositor only | NSAppearance source | host | host |
+| Caption/text/border color, corners, backdrop | Windows 11 source, OS-dependent | unsupported | unsupported | unsupported | host | host |
+| Resize lock / maximize/minimize permission | stable frame source | native resize hints only | native resize hints only | native AppKit source | host | host |
+| Window creation/basic operations | source | tested basics | partial source | source | host attach | host attach |
+| Position, size, fullscreen, minimize/maximize | source | tested basics/EWMH | restricted source | source | host | host |
+| Idle/wake from posted commands | source | tested | source | source | host | host |
+| Window icon | color source | property tested | missing | application icon | app bundle | app resources |
+| System/custom/animated cursor | source | system/mono helper tested | missing | partial source | missing | missing |
+| Attention / flash | source | EWMH request tested, WM behavior unverified | missing | Dock request, no cancel | missing | missing |
 | Taskbar progress | COM source | missing | missing | missing | missing | missing |
-| Size constraints | source | tested property | source | source | host | host |
-| Mouse capture / cursor warp | source | source / tested warp | missing | missing | missing | missing |
-| Keyboard physical codes | common subset source | common subset tested | common subset source | common subset source | host | NDK subset source |
-| Mouse clicks and position | source | tested core | basic seat source | source | host | NDK subset source |
-| Raw relative mouse | Win32 relative events source | missing | missing | missing | missing | missing |
-| Gamepads | XInput source | evdev Linux source, no hardware test | evdev Linux source | GameController source | GameController source | NDK translation + provider, host discovery |
-| Gamepad rumble | XInput source | evdev FF source | evdev FF source | missing | missing | host provider |
-| Raw HID | enumeration/I/O/feature source | enumeration/errors tested, hardware I/O unverified | same Linux implementation | enumeration/output/feature source | missing | missing |
-| Touch and pen | missing | missing | missing | missing | host events | basic touch source, no pressure/tilt |
+| Size constraints | source | property tested | source | source | host | host |
+| Mouse capture/warp/confine | source | capture/warp/grab source, warp tested | missing | missing | missing | missing |
+| Mouse passthrough/focus | source | focus source | restricted | source | host | host |
+| Keyboard physical codes | expanded subset | expanded subset tested | expanded subset source | expanded subset source | host | NDK subset source |
+| Mouse clicks and position | source | tested | basic seat source | source | host | NDK subset source |
+| Raw relative mouse | relative events source | missing | missing | missing | missing | missing |
+| Gamepads | XInput source | evdev cached samples source | evdev cached samples source | GameController source | GameController source | NDK + provider |
+| Gamepad rumble | XInput source | evdev FF source | evdev FF source | missing | missing | provider |
+| Device inventory (keyboard/mouse/etc.) | Raw Input source | Linux API tested (empty inventory) | same Linux implementation | IOHID source | unsupported | unsupported |
+| Raw HID and metadata | source | Linux enumeration/errors tested, report descriptor source | same Linux implementation | enumeration/output/feature/metadata source | missing | missing |
+| Touch and pen | WM_POINTER source, pressure/tilt | missing | basic multi-touch source | missing | host events | touch/stylus pressure helper |
 | Vulkan WSI | source | source | source | Metal surface source | host layer source | native surface source |
-| Monitor enumeration, modes, HDR/VRR | missing | missing | missing | missing | missing | missing |
-| Clipboard, drag and drop, dialogs, tray | missing | missing | missing | missing | missing | missing |
-| Full IME, Unicode, keyboard layouts | partial UTF-16 | missing | missing | missing | host | host |
-| Window shape, hit test, occlusion, modal, safe area, popup | missing | missing | missing | missing | missing | missing |
+| Monitor enumeration | native monitor source | X screens tested (not physical monitors) | wl_output source | NSScreen source | host | host |
+| Display modes | enumerate source | missing | enumerate source | enumerate source | host | host |
+| Native window geometry | source | tested | restricted/missing | source | host | host |
+| Clipboard text | native UTF-8 source | normal UTF8_STRING selection tested | missing | NSPasteboard source | missing | missing |
+| Drag & Drop | shell file drop source only | missing | missing | missing | host | host |
+| Unicode/IME/layouts | Unicode scalar source, IME missing | missing | missing | basic scalar source, IME missing | host | host |
+| HDR/VRR, exclusive modes, window shapes, hit test, modal, safe area, popup, dialogs, tray | missing/partial | missing/partial | missing | missing/partial | missing | missing |
 
-## Core and performance
+## Performance and constraints
 
-Typed return values, no library error buffer, no implicit logging/popups. Optional async error callback. Owner-thread operations with explicit `post()` for supported commands; not all operations auto-dispatch. Compile-time switches for threading, snapshots, gamepad, HID and optional native reflection. Stack-first growing buffers. No hand-coded SIMD. Explicit cursor animation does not require work inside `Platform::update()`. Device enumeration and sampling are separate from window updates. Linux gamepad sampling currently uses kernel snapshot ioctls, so not yet an optimized event-driven gamepad path. No comparative SDL benchmark for 0.5.0. Reflection currently provides compile-time enum metadata only, not all proposed reflection-driven generation. C++23 fallback on Apple/Android; GCC 16 reflection not available for verification.
+- `update` remains nonblocking. Threaded `post` only signals the OS if a waiter is armed. The single diagnostic example explicitly samples gamepads; press P to disable sampling for event-only idle. Wake pipe/handle is allocated at init in threaded configurations; no new per-frame allocation. Optional caller clock skip, text input and native tuning. Snapshot publication remains optional (not safe to read owner data concurrently without external synchronization).
+- Linux XCB mode and native Wayland are separate build choices. XCB clipboard ordinary UTF-8 transfers only (no INCR or persistence); XCB screen enumeration is not RandR. Wayland wl_output and touch added but no fractional scaling, relative pointer, cursor, selection or text-input protocols, output modes may be incomplete, and work area is unavailable. Some platform features are restricted by compositor/OS policy.
+- Win32 file drops are not general drag-and-drop; passthrough uses layered styles, may impact WSI. Cursor confinement depends on focused window; high DPI depends on application's awareness. Native mouse raw input remains per-message, not batched. Only standard XInput gamepads, not full GameInput. Apple source has no full IME/GC haptics/HID asynchronous input.
+- iOS/Android require host UI, lifecycle, permission and input forwarding; not complete native app templates. No mobile HID bridge. No confirmed working Vulkan surface on any platform in this environment.
+- Native reflection only generates enum metadata; no general reflection-driven backend generation. No hand-coded SIMD. C++23 fallback on Apple/Android. No claim that every operation is inlined or faster than SDL3. API is not universally thread-safe: owner-thread methods plus explicit post for supported commands.
+- Remaining major work: native Wayland/X11 cursor/input/IME protocols, multi-monitor/modes and HDR/VRR, general clipboard/drop/dialogs/tray, full joystick/haptics/HID/sensor support and mobile integration; test on actual systems and hardware. Compare equivalent features with SDL3.
 
-## Important constraints
-
-Linux backend is selected at build time (XCB or Wayland), not runtime. XCB key conversion assumes conventional evdev-based XKB keycodes. Apple controller list indices can change on reconnect; packet is a change token. Linux device discovery depends on `/dev/input/event*` permissions and standard gamepad mappings; slots may remain after unplug and be reused. HID enumeration is separate from permission to open. No automatic HID input queue on macOS, no USB/Bluetooth host bridge on mobile. iOS and Android must be integrated into a native host application; not standalone mobile examples. Wayland input source binds one seat at protocol version 1; text, key repeat, advanced scroll, touch, cursor protocols and relative-pointer protocol are missing. XCB attention sends an EWMH request, not guaranteed taskbar animation. Vulkan headers, actual WSI creation, Windows, Wayland, Apple and Android compilation, other CPU architectures and physical device input are not verified here.
-
-Reference API inventory: https://wiki.libsdl.org/SDL3/CategoryVideo ; https://wiki.libsdl.org/SDL3/CategoryMouse ; https://wiki.libsdl.org/SDL3/CategoryGamepad ; https://wiki.libsdl.org/SDL3/CategoryHIDAPI ; https://gcc.gnu.org/projects/cxx1y.html .
+Reference API inventory: https://wiki.libsdl.org/SDL3/CategoryVideo ; https://wiki.libsdl.org/SDL3/CategoryMouse ; https://wiki.libsdl.org/SDL3/CategoryClipboard ; https://wiki.libsdl.org/SDL3/CategoryGamepad ; https://wiki.libsdl.org/SDL3/CategoryHIDAPI ; https://wayland.freedesktop.org/docs/html/apb.html ; https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-msgwaitformultipleobjectsex .
