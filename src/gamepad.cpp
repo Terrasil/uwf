@@ -37,8 +37,8 @@ Result<GamepadState> sample(Pad& p){if(p.fd<0)return GamepadState{};
  if(!changed)return p.state;
  Keys k{};if(ioctl(p.fd,EVIOCGKEY(sizeof(k)),k.data())<0){auto e=errno;if(e==ENODEV||e==EIO||e==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,e});}
  // Query kernel state, including initial held inputs; avoid lost edges after evdev queue overflow.
- GamepadState s{};s.connected=true;auto add=[&](unsigned key,PadButton b){if(bit(k,key))s.buttons|=static_cast<std::uint16_t>(b);};
- add(BTN_SOUTH,PadButton::a);add(BTN_EAST,PadButton::b);add(BTN_WEST,PadButton::x);add(BTN_NORTH,PadButton::y);add(BTN_TL,PadButton::left_shoulder);add(BTN_TR,PadButton::right_shoulder);add(BTN_SELECT,PadButton::back);add(BTN_START,PadButton::start);add(BTN_THUMBL,PadButton::left_stick);add(BTN_THUMBR,PadButton::right_stick);add(BTN_DPAD_UP,PadButton::up);add(BTN_DPAD_DOWN,PadButton::down);add(BTN_DPAD_LEFT,PadButton::left);add(BTN_DPAD_RIGHT,PadButton::right);
+ GamepadState s{};s.connected=true;auto add=[&](unsigned key,PadButton b){if(bit(k,key))s.buttons|=static_cast<std::uint32_t>(b);};
+ add(BTN_SOUTH,PadButton::a);add(BTN_EAST,PadButton::b);add(BTN_WEST,PadButton::x);add(BTN_NORTH,PadButton::y);add(BTN_TL,PadButton::left_shoulder);add(BTN_TR,PadButton::right_shoulder);add(BTN_SELECT,PadButton::back);add(BTN_START,PadButton::start);add(BTN_THUMBL,PadButton::left_stick);add(BTN_THUMBR,PadButton::right_stick);add(BTN_C,PadButton::c);add(BTN_Z,PadButton::z);add(BTN_MODE,PadButton::guide);add(BTN_TL2,PadButton::left_trigger_button);add(BTN_TR2,PadButton::right_trigger_button);add(BTN_DPAD_UP,PadButton::up);add(BTN_DPAD_DOWN,PadButton::down);add(BTN_DPAD_LEFT,PadButton::left);add(BTN_DPAD_RIGHT,PadButton::right);
  auto hx=axis(p.fd,ABS_HAT0X),hy=axis(p.fd,ABS_HAT0Y);if(hx.valid&&hx.value<0)s.buttons|=4;if(hx.valid&&hx.value>0)s.buttons|=8;if(hy.valid&&hy.value<0)s.buttons|=1;if(hy.valid&&hy.value>0)s.buttons|=2;
  s.lx=signed_axis(axis(p.fd,ABS_X));s.ly=signed_axis(axis(p.fd,ABS_Y),true);s.rx=signed_axis(axis(p.fd,ABS_RX));s.ry=signed_axis(axis(p.fd,ABS_RY),true);s.lt=trigger(axis(p.fd,ABS_Z));s.rt=trigger(axis(p.fd,ABS_RZ));if(bit(k,BTN_TL2))s.lt=255;if(bit(k,BTN_TR2))s.rt=255;
  s.packet=p.state.packet+(!p.state.connected||s.buttons!=p.state.buttons||s.lx!=p.state.lx||s.ly!=p.state.ly||s.rx!=p.state.rx||s.ry!=p.state.ry||s.lt!=p.state.lt||s.rt!=p.state.rt);p.state=s;
@@ -86,13 +86,23 @@ std::uint32_t Gamepads::count() const noexcept {if(!initialized_)return 0;if(pro
 }
 Result<GamepadState> Gamepads::read(std::uint32_t index) const noexcept {if(!initialized_)return std::unexpected(Status{Error::not_initialized});if(index>=count())return std::unexpected(Status{Error::invalid_argument});if(provider_.read)return provider_.read(provider_.context,index);
 #if defined(_WIN32)
- XINPUT_STATE s{};auto result=XInputGetState(index,&s);if(result==ERROR_DEVICE_NOT_CONNECTED)return GamepadState{};if(result!=ERROR_SUCCESS)return std::unexpected(Status{Error::native_failure,result});const auto& g=s.Gamepad;return GamepadState{true,g.wButtons,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,s.dwPacketNumber};
+ XINPUT_STATE s{};auto result=XInputGetState(index,&s);if(result==ERROR_DEVICE_NOT_CONNECTED)return GamepadState{};if(result!=ERROR_SUCCESS)return std::unexpected(Status{Error::native_failure,result});const auto& g=s.Gamepad;return GamepadState{true,static_cast<std::uint32_t>(g.wButtons & 0xF3FFu),g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,g.bLeftTrigger,g.bRightTrigger,s.dwPacketNumber};
 #elif defined(__linux__) && !defined(__ANDROID__)
  return sample(static_cast<Pads*>(native_)->slots[index]);
 #elif defined(__APPLE__)
  return tpl_apple_pad_read(index);
 #else
  return std::unexpected(Status{Error::unsupported});
+#endif
+}
+Result<std::size_t> Gamepads::raw_buttons(std::uint32_t index,std::span<NativeButton> out) const noexcept {
+ if(!initialized_)return std::unexpected(Status{Error::not_initialized});if(index>=count())return std::unexpected(Status{Error::invalid_argument});if(provider_.count)return std::unexpected(Status{Error::unsupported});
+#if defined(__linux__) && !defined(__ANDROID__)
+ auto& p=static_cast<Pads*>(native_)->slots[index];if(p.fd<0)return std::unexpected(Status{Error::not_ready});Keys caps{},held{};if(ioctl(p.fd,EVIOCGBIT(EV_KEY,sizeof(caps)),caps.data())<0)return std::unexpected(Status{Error::native_failure,errno});std::size_t n=0;for(unsigned k=0;k<=KEY_MAX;++k)n+=bit(caps,k);if(out.empty())return n;if(out.size()<n)return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(n)});if(ioctl(p.fd,EVIOCGKEY(sizeof(held)),held.data())<0)return std::unexpected(Status{Error::native_failure,errno});n=0;for(unsigned k=0;k<=KEY_MAX;++k)if(bit(caps,k))out[n++]={k,bit(held,k)};return n;
+#elif defined(_WIN32)
+ auto s=read(index);if(!s)return std::unexpected(s.error());if(!s->connected)return std::unexpected(Status{Error::not_ready});constexpr std::uint32_t codes[]={1,2,4,8,16,32,64,128,256,512,4096,8192,16384,32768};constexpr auto n=std::size(codes);if(out.empty())return n;if(out.size()<n)return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(n)});for(std::size_t i=0;i<n;++i)out[i]={codes[i],bool(s->buttons&codes[i])};return n;
+#else
+ (void)out;return std::unexpected(Status{Error::unsupported});
 #endif
 }
 Status Gamepads::rumble(std::uint32_t index,std::uint16_t low,std::uint16_t high) const noexcept {if(!initialized_)return {Error::not_initialized};if(index>=count())return {Error::invalid_argument};if(provider_.count)return provider_.rumble?provider_.rumble(provider_.context,index,low,high):Status{Error::unsupported};

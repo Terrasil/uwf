@@ -66,3 +66,7 @@ return {Error::unsupported};
 #endif
 }}
 #endif
+
+#if !defined(TPL_NATIVE_WIN32)
+namespace tpl::detail {Status NativeOps::text_input_rect(Platform&,std::uintptr_t,Rect) noexcept{return {Error::unsupported};}}
+#endif

@@ -48,6 +48,7 @@ Status Platform::init(Config c) noexcept {
     &&backend_!=Backend::uikit
 #endif
     )return fail(Error::unsupported);
+    if((c.raw_keyboard||c.composition_handler)&&backend_!=Backend::win32&&backend_!=Backend::headless)return fail(Error::unsupported);
     if(!windows_.reserve(c.window_reserve)||!events_.reserve(c.event_reserve))return fail(Error::out_of_memory);
     if constexpr(threading_enabled) if(!pending_.reserve(c.command_reserve)||!draining_.reserve(c.command_reserve))return fail(Error::out_of_memory);
     if constexpr(snapshots_enabled) if(!snapshots_.reserve(c.window_reserve))return fail(Error::out_of_memory);
@@ -56,7 +57,7 @@ Status Platform::init(Config c) noexcept {
     initialized_=true; if constexpr(threading_enabled){std::lock_guard lock(command_mutex_);accepting_=true;}return {};
 }
 Status Platform::shutdown() noexcept {if(auto s=check();!s)return s;if(active_poll_error_)return fail(Error::reentrant_call);if constexpr(threading_enabled){std::lock_guard lock(command_mutex_);accepting_=false;pending_.clear();pending_ready_.store(false,std::memory_order_relaxed);draining_.clear();}while(windows_.size()){auto s=destroy(windows_[windows_.size()-1].state.id);if(!s)return s;}if(backend_!=Backend::headless)NativeOps::shutdown(*this);if constexpr(threading_enabled)NativeOps::wake_shutdown(*this);initialized_=false;events_.clear();if constexpr(snapshots_enabled){std::lock_guard lock(snapshot_mutex_);snapshots_.clear();}return {};}
-Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos||d.theme>Theme::dark)return std::unexpected(fail(Error::invalid_argument));if(backend_!=Backend::win32&&backend_!=Backend::cocoa&&(d.theme!=Theme::system||!d.maximizable||!d.minimizable))return std::unexpected(fail(Error::unsupported));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=&windows_[windows_.size()-1];r->state.pixel_width=d.width;r->state.pixel_height=d.height;r->native_resizable=d.resizable;r->native_maximizable=d.maximizable;r->native_minimizable=d.minimizable;r->theme=d.theme;if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;if(backend_==Backend::android||backend_==Backend::uikit){r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;}}return id;}
+Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos||d.theme>Theme::dark||d.graphics>GraphicsApi::direct3d12)return std::unexpected(fail(Error::invalid_argument));if(d.graphics==GraphicsApi::direct3d12&&backend_!=Backend::win32)return std::unexpected(fail(Error::unsupported));if(d.graphics==GraphicsApi::opengl&&(!TPL_OPENGL||backend_==Backend::headless||backend_==Backend::uikit))return std::unexpected(fail(Error::unsupported));if(backend_!=Backend::win32&&backend_!=Backend::cocoa&&(d.theme!=Theme::system||!d.maximizable||!d.minimizable))return std::unexpected(fail(Error::unsupported));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=&windows_[windows_.size()-1];r->state.pixel_width=d.width;r->state.pixel_height=d.height;r->native_resizable=d.resizable;r->native_maximizable=d.maximizable;r->native_minimizable=d.minimizable;r->theme=d.theme;if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;if(backend_==Backend::android||backend_==Backend::uikit){r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;}}return id;}
 Status Platform::destroy(Window w) noexcept {if(auto s=check();!s)return s;for(std::size_t i=0;i<windows_.size();++i)if(windows_[i].state.id==w){if(backend_!=Backend::headless){auto s=NativeOps::destroy(*this,windows_[i].native);if(!s)return s;}windows_.erase(i);return {};}return fail(Error::invalid_window);}
 Status Platform::resize(Window w,std::uint32_t x,std::uint32_t y) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(!dimensions(x,y))return fail(Error::invalid_argument);if(backend_!=Backend::headless)return NativeOps::resize(*this,r->native,x,y);r->state.pixel_width=x;r->state.pixel_height=y;return emit({EventType::resized,w,0,static_cast<int>(x),static_cast<int>(y)});}
 Status Platform::show(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(backend_!=Backend::headless){auto s=NativeOps::show(*this,r->native,b);if(!s)return s;}r->state.visible=b;return {};}
@@ -65,8 +66,8 @@ Status Platform::emit(Event e) noexcept {auto* r=find(e.window);if(!r)return fai
 Status Platform::emit(detail::Record& record,Event e) noexcept {auto* r=&record;auto& i=r->state.input;
 
 bool retain=true;switch(e.type){
-case EventType::key_down:case EventType::key_up:if(e.code&&e.code<512){auto& b=i.keys[e.code/64];auto mask=std::uint64_t{1}<<(e.code%64);if(e.type==EventType::key_down)b|=mask;else b&=~mask;}retain=config_.event_mode!=EventMode::state;break;
-case EventType::mouse_down:case EventType::mouse_up:i.x=e.a;i.y=e.b;if(e.code<32){auto mask=std::uint32_t{1}<<e.code;if(e.type==EventType::mouse_down)i.buttons|=mask;else i.buttons&=~mask;}retain=config_.event_mode!=EventMode::state;break;
+case EventType::key_down:case EventType::key_up:if(e.code&&e.code<Input::key_capacity){auto& b=i.keys[e.code/64];auto mask=std::uint64_t{1}<<(e.code%64);if(e.type==EventType::key_down)b|=mask;else b&=~mask;}retain=config_.event_mode!=EventMode::state;break;
+case EventType::mouse_down:case EventType::mouse_up:i.x=e.a;i.y=e.b;if(e.code<Input::button_capacity){auto mask=std::uint32_t{1}<<e.code;if(e.type==EventType::mouse_down)i.buttons|=mask;else i.buttons&=~mask;}retain=config_.event_mode!=EventMode::state;break;
 case EventType::mouse_move:i.x=e.a;i.y=e.b;retain=config_.event_mode==EventMode::events;break;
 case EventType::raw_mouse:i.dx=sat(i.dx,e.a);i.dy=sat(i.dy,e.b);retain=config_.event_mode==EventMode::events;break;
 case EventType::scroll:i.wheel_x=sat(i.wheel_x,e.a);i.wheel_y=sat(i.wheel_y,e.b);retain=config_.event_mode==EventMode::events;break;
@@ -140,6 +141,10 @@ Status Platform::begin_frame() noexcept {
 }
 Status Platform::pump() noexcept {
     if(active_poll_error_)return fail(Error::reentrant_call);
+    if(idle_headless())return {};
+    return pump_slow();
+}
+Status Platform::pump_slow() noexcept {
     Status async_error{};
     active_poll_error_=&async_error;
     if constexpr(threading_enabled){
@@ -175,7 +180,8 @@ Result<bool> Platform::update(Window window) noexcept {
     if(!before)return std::unexpected(fail(Error::invalid_window));
     if(before->state.close_requested)return false;
     reset_frame();
-    if(auto s=pump();!s)return std::unexpected(s);
+    if(idle_headless())return true;
+    if(auto s=pump_slow();!s)return std::unexpected(s);
     auto* after=find(window);
     return after && !after->state.close_requested;
 }
@@ -185,7 +191,7 @@ Result<WindowState> Platform::snapshot(Window w) noexcept {
     if constexpr(!snapshots_enabled)return std::unexpected(fail(Error::unsupported));
     else {std::lock_guard lock(snapshot_mutex_);for(auto& s:snapshots_.view())if(s.id==w)return s;return std::unexpected(fail(Error::invalid_window));}
 }
-Result<NativeHandle> Platform::native_handle(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto r=find(w);if(!r)return std::unexpected(fail(Error::invalid_window));return NativeHandle{backend_,backend_==Backend::headless?nullptr:NativeOps::connection(*this),backend_==Backend::headless?r->native:NativeOps::surface_handle(*this,r->native)};}
+Result<NativeHandle> Platform::native_handle(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto r=find(w);if(!r)return std::unexpected(fail(Error::invalid_window));return NativeHandle{backend_,backend_==Backend::headless?nullptr:NativeOps::connection(*this),backend_==Backend::headless?r->native:NativeOps::surface_handle(*this,r->native),r->native};}
 }
 
 namespace tpl {
@@ -259,3 +265,5 @@ Result<std::size_t> Platform::clipboard(std::span<char> dest) noexcept {if(auto 
 }
 
 namespace tpl {Status Platform::request_clipboard() noexcept {if(auto s=check();!s)return s;if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::request_clipboard(*this);}}
+
+namespace tpl {Status Platform::set_text_input_rect(Window w,Rect r) noexcept {if(auto s=check();!s)return s;auto* win=find(w);if(!win)return {Error::invalid_window};if(r.width>INT32_MAX||r.height>INT32_MAX||std::int64_t(r.x)+r.width>INT32_MAX||std::int64_t(r.y)+r.height>INT32_MAX)return {Error::invalid_argument};if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::text_input_rect(*this,win->native,r);}}

@@ -6,6 +6,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <setupapi.h>
+#include <hidsdi.h>
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <dirent.h>
 #include <cstdio>
@@ -17,6 +19,9 @@
 #include <unistd.h>
 #elif defined(__APPLE__)
 #include <TargetConditionals.h>
+#if TARGET_OS_IOS
+extern "C" tpl::Status tpl_ios_devices(tpl::DeviceVisitor,void*) noexcept;
+#endif
 #if TARGET_OS_OSX
 #define TPL_MAC_INVENTORY 1
 #include <CoreFoundation/CoreFoundation.h>
@@ -38,6 +43,34 @@ template<class T,std::size_t N> struct Scratch {
         extra.reset(new(std::nothrow) T[n]);return extra.get();
     }
 };
+#if defined(_WIN32)
+std::string_view utf8_name(const wchar_t* wide,Scratch<char,512>& out) noexcept {
+    if(!wide||!*wide)return {};auto size=WideCharToMultiByte(CP_UTF8,0,wide,-1,nullptr,0,nullptr,nullptr);if(size<=1)return {};
+    auto* p=out.get(static_cast<std::size_t>(size));if(!p)return {};
+    return WideCharToMultiByte(CP_UTF8,0,wide,-1,p,size,nullptr,nullptr)>0?std::string_view(p,static_cast<std::size_t>(size-1)):std::string_view{};
+}
+std::string_view windows_device_name(const wchar_t* path,Scratch<char,512>& out,DeviceNameSource& source) noexcept {
+    // Zero requested access allows metadata queries on many protected HID collections.
+    auto h=CreateFileW(path,0,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,0,nullptr);
+    if(h!=INVALID_HANDLE_VALUE){wchar_t product[256]{};const bool ok=HidD_GetProductString(h,product,sizeof(product));CloseHandle(h);if(ok){product[255]=0;auto value=utf8_name(product,out);if(!value.empty()){source=DeviceNameSource::hardware;return value;}}}
+    auto list=SetupDiCreateDeviceInfoList(nullptr,nullptr);if(list==INVALID_HANDLE_VALUE)return {};
+    struct Guard{HDEVINFO h;~Guard(){SetupDiDestroyDeviceInfoList(h);}} guard{list};
+    SP_DEVICE_INTERFACE_DATA iface{};iface.cbSize=sizeof(iface);
+    if(!SetupDiOpenDeviceInterfaceW(list,path,0,&iface))return {};
+    SP_DEVINFO_DATA info{};info.cbSize=sizeof(info);DWORD required=0;
+    SetupDiGetDeviceInterfaceDetailW(list,&iface,nullptr,0,&required,nullptr);
+    if(required<sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W))return {};
+    Scratch<std::max_align_t,64> bytes;auto* raw=bytes.get((std::size_t(required)+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));if(!raw)return {};
+    auto* detail=reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(raw);detail->cbSize=sizeof(*detail);
+    if(!SetupDiGetDeviceInterfaceDetailW(list,&iface,detail,required,nullptr,&info))return {};
+    for(auto property:{DWORD(SPDRP_FRIENDLYNAME),DWORD(SPDRP_DEVICEDESC)}){
+        DWORD type=0,size=0;SetupDiGetDeviceRegistryPropertyW(list,&info,property,&type,nullptr,0,&size);if(size<sizeof(wchar_t)||size%sizeof(wchar_t))continue;
+        Scratch<wchar_t,256> text;auto* buf=text.get(std::size_t(size)/sizeof(wchar_t)+1);if(!buf)continue;buf[size/sizeof(wchar_t)]=0;
+        if(SetupDiGetDeviceRegistryPropertyW(list,&info,property,&type,reinterpret_cast<PBYTE>(buf),size,nullptr)&&type==REG_SZ){auto value=utf8_name(buf,out);if(!value.empty()){source=DeviceNameSource::system;return value;}}
+    }
+    return {};
+}
+#endif
 DeviceKind hid_kind(unsigned page,unsigned usage) noexcept {
     if(page==1){switch(usage){case 2:return DeviceKind::mouse;case 4:return DeviceKind::joystick;case 5:return DeviceKind::gamepad;case 6:case 7:return DeviceKind::keyboard;default:break;}}
     if(page==0x0d){switch(usage){case 1:case 2:return DeviceKind::pen;case 4:return DeviceKind::touchscreen;case 5:return DeviceKind::touchpad;default:break;}}
@@ -138,10 +171,11 @@ Status enumerate_devices(DeviceVisitor visitor,void* context) noexcept {
             else if(item.dwType==RIM_TYPEKEYBOARD){d.key_count=info.keyboard.dwNumberOfKeysTotal;d.function_key_count=info.keyboard.dwNumberOfFunctionKeys;}
             else if(item.dwType==RIM_TYPEHID){d.vendor_id=info.hid.dwVendorId;d.product_id=info.hid.dwProductId;d.usage_page=info.hid.usUsagePage;d.usage=info.hid.usUsage;d.kinds|=hid_kind(*d.usage_page,*d.usage);}
         }
-        Scratch<wchar_t,256> wide;Scratch<char,512> utf8;UINT chars=0;
+        Scratch<wchar_t,256> wide;Scratch<char,512> utf8,name;UINT chars=0;
         if(GetRawInputDeviceInfoW(item.hDevice,RIDI_DEVICENAME,nullptr,&chars)!=UINT(-1)&&chars&&chars<INT_MAX){
             auto* p=wide.get(std::size_t(chars)+1);if(!p)return {Error::out_of_memory};p[chars]=0;
             if(GetRawInputDeviceInfoW(item.hDevice,RIDI_DEVICENAME,p,&chars)!=UINT(-1)){
+                d.name=windows_device_name(p,name,d.name_source);
                 int size=WideCharToMultiByte(CP_UTF8,0,p,-1,nullptr,0,nullptr,nullptr);
                 if(size>0){auto* out=utf8.get(size);if(!out)return {Error::out_of_memory};if(WideCharToMultiByte(CP_UTF8,0,p,-1,out,size,nullptr,nullptr)>0)d.path={out,static_cast<std::size_t>(size-1)};}
             }
@@ -158,7 +192,7 @@ Status enumerate_devices(DeviceVisitor visitor,void* context) noexcept {
         std::string_view entry(ent->d_name);if(!entry.starts_with("event")||entry.size()==5||entry.find_first_not_of("0123456789",5)!=std::string_view::npos)continue;
         DeviceInfo d{};char path[512],property[512],name[4096],dev[64];
         std::snprintf(path,sizeof(path),"/dev/input/%s",ent->d_name);d.path=path;
-        std::snprintf(property,sizeof(property),"/sys/class/input/%s/device/name",ent->d_name);d.name=read_text(property,name);
+        std::snprintf(property,sizeof(property),"/sys/class/input/%s/device/name",ent->d_name);d.name=read_text(property,name);if(!d.name.empty())d.name_source=DeviceNameSource::system;
         std::snprintf(property,sizeof(property),"/sys/class/input/%s/device/id/vendor",ent->d_name);d.vendor_id=read_hex(property);
         std::snprintf(property,sizeof(property),"/sys/class/input/%s/device/id/product",ent->d_name);d.product_id=read_hex(property);
         std::snprintf(property,sizeof(property),"/sys/class/input/%s/dev",ent->d_name);
@@ -195,11 +229,13 @@ Status enumerate_devices(DeviceVisitor visitor,void* context) noexcept {
         auto v=IOHIDDeviceGetProperty(device,CFSTR("Product"));
         if(v&&CFGetTypeID(v)==CFStringGetTypeID()){
             auto str=static_cast<CFStringRef>(v);auto n=CFStringGetMaximumSizeForEncoding(CFStringGetLength(str),kCFStringEncodingUTF8);
-            if(n>=0&&n<LONG_MAX){auto* buf=name.get(static_cast<std::size_t>(n)+1);if(!buf){result={Error::out_of_memory};break;}if(CFStringGetCString(str,buf,n+1,kCFStringEncodingUTF8))d.name=buf;}
+            if(n>=0&&n<LONG_MAX){auto* buf=name.get(static_cast<std::size_t>(n)+1);if(!buf){result={Error::out_of_memory};break;}if(CFStringGetCString(str,buf,n+1,kCFStringEncodingUTF8)){d.name=buf;if(!d.name.empty())d.name_source=DeviceNameSource::hardware;}}
         }
         if(!visitor(context,d))break;
     }
     CFRelease(devices);CFRelease(manager);return result;
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    return tpl_ios_devices(visitor,context);
 #else
     (void)context;return {Error::unsupported};
 #endif

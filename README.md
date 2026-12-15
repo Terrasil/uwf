@@ -1,6 +1,6 @@
 # tpl
 
-Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.6.5, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
+Cross-platform C++26 windowing and input library with optional Vulkan, OpenGL and Direct3D 12 integration. No renderer, SDL or GLFW dependency. This is version 0.8.1, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
 
 ## Windows (MinGW)
 
@@ -13,7 +13,7 @@ ctest --test-dir cmake-build-fixed --output-on-failure
 .\cmake-build-fixed\tpl_example.exe
 ```
 
-Windows defaults to `WS_OVERLAPPEDWINDOW`, with system-owned caption and frame. Disabling resize uses the native non-resizable style (`WS_THICKFRAME` and `WS_MAXIMIZEBOX` removed); it preserves the normal client rectangle, not the frame or caption-button geometry. Minimization remains available. Borderless mode uses `WS_POPUP`, and restoring the frame restores the requested resizable policy. No synthetic non-client hit tests or system menu filtering. `tpl_win32_resize_test` checks native styles and client geometry; run it on Windows. The example starts without a custom icon or custom size constraints; O sets a demo icon, J toggles constraints, N toggles resizing. X11 delegates decoration to the window manager; Cocoa uses standard NSWindow style masks. Wayland requests server-side decoration when xdg-decoration is available. If absent or rejected, client-side decoration is still missing (including GNOME configurations requiring it). Mobile windows are host-owned.
+Windows defaults to `WS_OVERLAPPEDWINDOW`, with system-owned caption and frame. Resize lock retains the thick frame and filters native resize/maximize commands; see Native window appearance below for details and limitations. The example starts without custom icons or size constraints. X11 delegates decoration to the window manager; Cocoa uses standard NSWindow style masks. Wayland requests server-side decoration when available; client-side fallback is still missing. Mobile windows are host-owned.
 
 Run from the same toolchain environment as CLion. For a fresh diagnosis, select the correct compiler explicitly if necessary. `objdump -p .\cmake-build-fixed\tpl_example.exe | Select-String 'DLL Name|nanosleep64'` inspects direct PE imports. `libwinpthread-1.dll`, `libstdc++-6.dll` and `libgcc_s_*.dll` should not be direct imports in the intended static-runtime configuration. If other dependencies use shared compiler runtimes, inspect them too. `where.exe g++` and `g++ -v` identify the selected compiler; `g++ -print-file-name=libwinpthread.a` locates its static archive. See `docs/WINDOWS_RUNTIME.md`.
 
@@ -269,3 +269,68 @@ if (w) {
 The new appearance setters are owner-thread operations, not automatic per-frame work. Native source for Windows and macOS is not verified by the Linux tests.
 
 References: https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-windows-themes ; https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute ; https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-nchittest ; https://developer.apple.com/documentation/appkit/nsappearance .
+
+## Optional graphics adapters (0.7.0)
+
+Enable `TPL_OPENGL=ON`, `TPL_DX12=ON` and/or `TPL_VULKAN=ON` as needed (all default OFF). These adapters do not render or poll devices automatically. The application owns the render loop, GPU resources and synchronization.
+
+For OpenGL, request `WindowDesc::graphics = tpl::GraphicsApi::opengl` before creating the window. Create a `tpl::gl::Context` using `create(platform, window, config)`, check every result, load GL entry points via `proc()`, and present using `swap()`. The context is current after successful creation. Call `resize()` when the drawable changes size (required for Wayland), and `destroy()` before destroying the window. Release the context before transferring it to a render thread; concurrent use of one context is not supported. Win32 WGL and Cocoa NSOpenGLContext source, Linux XCB EGL tested, Wayland EGL and Android EGL ES source. iOS GL is not implemented. macOS OpenGL is deprecated and limited to the supported driver profiles (at most 4.1 core). EGL display ownership must be coordinated with other EGL consumers. WGL window multisample pixel formats are not implemented. The example accepts `--opengl` when enabled.
+
+For D3D12, request `GraphicsApi::direct3d12` on Windows. Include the D3D12/DXGI SDK in your renderer (not the windowing code), and call `tpl::dx12::create_swapchain(platform, window, factory, direct_command_queue, desc)`. The caller owns the factory, DIRECT queue, returned COM reference, buffers, synchronization and presentation. No GPU device or swapchain is created automatically. The native DXGI adapter is Windows-only and unverified on Windows in this release.
+
+Device names are retrieved on demand from native device metadata, not a hardcoded model list. `DeviceInfo::name_source` distinguishes hardware/system metadata and unknown names. Windows uses HID product strings and PnP descriptions where possible; Linux uses kernel metadata; Apple uses IOKit or GameController. Android hosts can call `enumerate_android_devices(jni_env, visitor, context)` with a valid JNI environment from the current thread. Names are not guaranteed, may be generic and are not persistent identifiers. XInput alone cannot identify the precise controller model or correlate a controller slot to a HID path. Callback views are valid only during the callback; copy them if needed.
+
+The Linux evdev `tpl::Joystick` adapter reads raw axes/buttons and batches of events into caller-owned buffers; access depends on OS permissions. Windows raw-input and IME callbacks are optional; no mandatory per-frame device enumeration. The `tpl::dialog` adapter exposes explicitly invoked Windows/macOS message and file dialogs, not automatic error popups. X11 output/mode enumeration uses RandR when available and falls back to X screens. See the status matrix for platform gaps.
+
+## Advanced display control (0.8.0)
+
+```cpp
+const auto id = platform.window_display(window);
+if (id) {
+    const auto caps = platform.display_capabilities(*id);
+    if (caps && caps->hdr_active == tpl::Support::yes) {
+        // Choose a supported HDR swapchain format and color space in your renderer.
+    }
+    (void)platform.center_window(window, *id);
+}
+```
+
+`display_capabilities` distinguishes hardware capability from actual desktop configuration. Unsupported or unavailable properties are `Support::unknown` or empty optionals. On X11, EDID and the driver's optional `vrr_capable` output property are queried explicitly. On Windows, DXGI and DisplayConfig provide color information; Windows 11 HDR-specific setters are used only when available. On macOS, AppKit EDR values describe headroom, not the state of a PQ/HDR10 swapchain. No claim is made that tearing support proves VRR. No fake product names or static model database.
+
+`display_modes` exposes current/preferred flags where available and transient native mode IDs. `set_display_mode` changes the system desktop mode only when explicitly invoked; save the original enumerated mode and restore it explicitly. It does not create an exclusive Vulkan or DXGI swapchain. X11 restricts changes to single-output CRTCs and modes fitting the existing desktop; Windows and macOS paths are not validated here. `set_display_hdr` changes the system HDR setting, only on Windows with the HDR-specific DisplayConfig API. These operations are never called automatically by the demo. No global setting changes during normal window creation or teardown.
+
+DX12: `dx12::tearing_supported(factory)` checks the presentation feature; `dx12::set_color_space(chain, ColorSpace::rec2020_pq)` checks support and sets the swapchain's color interpretation. The caller must select a compatible format, flags, present interval, tone mapping and synchronization. Vulkan and OpenGL rendering remain caller-controlled; monitor HDR support does not guarantee surface format or extension support.
+
+`MouseAxis`, `KeyModifier`, `GamepadAxis`, `WheelAxis`, `FlightAxis`, `JoystickHat`, `PenAxis`, `TouchPhase`, `HidUsagePage` and additional semantic enums provide a typed input vocabulary. Axis mappings can be supplied by the caller via `AxisBinding` and `mapped_axis`; there is no universal automatic inference for unknown wheel/HOTAS controls. Sensor, gesture and haptic enums do not implement new native drivers. F10 in the single example prints the monitor capabilities; F14 centers the window. All new operations are on-demand, without extra work in `update()`.
+
+
+## Extended button mapping (0.8.1)
+
+Standard key/button access remains allocation-free. `Input::key_capacity` is derived from the known key vocabulary (284 in this release), not a 512-key hardware limit; storage is rounded only to the machine-word boundary. `Key` includes USB keyboard-page international/language, extended keypad and editing usages, plus library-specific media/browser/brightness keys (values >=256 are **not** USB HID usage IDs). Native translation is partial: unknown codes are preserved in events rather than assigned a fictional key. `MouseButton` names cover the first 32 indices; additional indices are carried by events when exposed by the OS. Use `EventMode::hybrid` or `events` for button transitions; state-only mode deliberately discards individual key/button events.
+
+`GamepadButton` (`PadButton`) retains the original XInput-compatible standard flag values, extends the semantic flags to 30 named distinct controls, and uses a 32-bit fast mask. The mask is not the number of buttons a device can expose. Some names (paddles, capture, microphone, etc.) are vocabulary only on current backends. `Gamepads::raw_buttons()` supports Linux evdev and standard XInput flags on Windows. The latter cannot expose extra physical controls; Apple and provider raw-button queries return `unsupported`. Raw joystick buttons/axes remain caller-sized on Linux. No additional polling is performed by `Platform::update()`.
+
+```cpp
+// One optional tracker for each window or device. Consume ordered events.
+tpl::ButtonState held;
+for (const auto& event : platform.events()) {
+    auto status = held.apply(window, event);
+    // Handle status using the application's error policy.
+}
+const bool custom = held.down({tpl::ButtonDomain::mouse, 64});
+```
+
+The tracker handles duplicate downs, releases, and per-window focus loss. It stores only held IDs, uses inline storage for the common case and grows when needed. `reserve()` lets the application preallocate. Native IDs may be as large as UINT32_MAX and are domain-specific. Use `set()` with custom raw per-device events or reports. It does not claim to enumerate controls that a native API hides. No automatic multi-device aggregation or snapshot synchronization is provided for this optional owner-thread tracker.
+
+```cpp
+// Example application-selected mapping, not a model database.
+using Bindings = tpl::ButtonMap<tpl::WheelButton,
+    tpl::ButtonBinding<tpl::WheelButton>{tpl::WheelButton::gear1, 100000},
+    tpl::ButtonBinding<tpl::WheelButton>{tpl::WheelButton::shift_up, 90001}>;
+// raw_buttons is a span of tpl::NativeButton (native code, down state).
+// Bindings::active<tpl::WheelButton::gear1>(raw_buttons) returns optional<bool>.
+```
+
+`WheelButton`, `FlightButton`, `JoystickControl`, `ButtonBinding`, `ButtonMap` and `mapped_button` are reusable independent of driver or model. Runtime maps can be supplied as spans; unavailable/unmapped controls return an empty optional. Numeric native codes in the example are illustrative, not device defaults. Recompile consumers for the changed `Input`, `MouseButton` and `GamepadState` layouts. No built-in device name tables were added. Native reflection is still optional and not verified with GCC 16.2.
+
+References for code conventions: USB-IF HID Usage Tables (keyboard page 0x07, consumer page 0x0C), https://www.usb.org/hid ; Linux gamepad specification, https://kernel.org/doc/html/latest/input/gamepad.html .

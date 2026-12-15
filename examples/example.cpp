@@ -68,7 +68,7 @@ void print_event(const Event& e) {
     std::printf("[window %llu] %s", (unsigned long long)e.window,event_name(e.type));
     switch(e.type) {
     case EventType::key_down:case EventType::key_up:
-        std::printf(" %s (HID=%u native=%lld)",key_name(static_cast<Key>(e.code)),e.code,(long long)e.native);break;
+        std::printf(" %s (key=%u native=%lld)",key_name(static_cast<Key>(e.code)),e.code,(long long)e.native);break;
     case EventType::mouse_down:case EventType::mouse_up:{
         static constexpr const char* names[]={"left","middle","right","x1","x2"};
         std::printf(" %s (%u) at (%d,%d)",e.code<5?names[e.code]:"other",e.code,e.a,e.b);break;}
@@ -95,7 +95,8 @@ void inventory() {
         if(device.kinds==DeviceKind::unknown)std::printf("Unclassified ");
         for(std::size_t i=0;i<kinds.size();++i)if(has_kind(device.kinds,kinds[i]))std::printf("%s ",labels[i]);
         if(device.native_id)std::printf("id=0x%llx ",(unsigned long long)device.native_id);
-        if(!device.name.empty())std::printf("name=%.*s ",int(device.name.size()),device.name.data());
+        if(!device.name.empty())std::printf("name=%.*s (source=%s) ",int(device.name.size()),device.name.data(),device.name_source==DeviceNameSource::hardware?"hardware":"system");
+        else std::printf("name=<unavailable> ");
         if(!device.path.empty())std::printf("path=%.*s ",int(device.path.size()),device.path.data());
         if(device.vendor_id)std::printf("VID=%04X ",*device.vendor_id);
         if(device.product_id)std::printf("PID=%04X ",*device.product_id);
@@ -131,9 +132,21 @@ void displays(Platform& p) {
         auto& c=*static_cast<Context*>(opaque);
         if(c.used==c.ids.size()){std::puts("Display inventory changed; press F10 to rescan.");return false;}
         c.ids[c.used++]=d.id;
+        if(!d.name.empty())std::printf("  Name: %.*s\n",int(d.name.size()),d.name.data());
         std::printf("Display %llu%s bounds=(%d,%d %ux%u) work=(%d,%d %ux%u) pixels=%ux%u Hz=%.2f scale=%.2f\n",(unsigned long long)d.id,d.primary?" primary":"",d.bounds.x,d.bounds.y,d.bounds.width,d.bounds.height,d.work_area.x,d.work_area.y,d.work_area.width,d.work_area.height,d.pixel_width,d.pixel_height,d.refresh_hz,d.scale);return true;
     },&ctx);report("displays",s);
-    for(auto id:ctx.ids.first(ctx.used)){std::printf("  Modes for %llu:\n",(unsigned long long)id);auto modes=p.display_modes(id,[](void*,const DisplayMode& m) noexcept {std::printf("    %ux%u %.2f Hz %u bpp\n",m.width,m.height,m.refresh_hz,m.bits_per_pixel);return true;});report("display_modes",modes);}
+    for(auto id:ctx.ids.first(ctx.used)){
+        auto cap=p.display_capabilities(id);if(cap){auto text=[](Support v){return v==Support::yes?"yes":v==Support::no?"no":"unknown";};
+            std::printf("  HDR capable=%s active=%s PQ=%s HLG=%s VRR capable=%s active=%s rotation=%u color space=%u\n",text(cap->hdr_supported),text(cap->hdr_active),text(cap->hdr_pq),text(cap->hdr_hlg),text(cap->vrr_supported),text(cap->vrr_active),unsigned(cap->rotation),unsigned(cap->active_color_space));
+            if(cap->bits_per_component)std::printf("  %u bits/component\n",*cap->bits_per_component);
+            if(cap->max_luminance_nits)std::printf("  Peak luminance %.2f nits\n",*cap->max_luminance_nits);
+            if(cap->min_luminance_nits)std::printf("  Min luminance %.4f nits\n",*cap->min_luminance_nits);
+            if(cap->max_full_frame_nits)std::printf("  Full frame luminance %.2f nits\n",*cap->max_full_frame_nits);
+            if(cap->sdr_white_nits)std::printf("  SDR white %.2f nits\n",*cap->sdr_white_nits);
+            if(cap->edr_potential)std::printf("  EDR potential %.2f\n",*cap->edr_potential);
+            if(cap->physical_width_mm&&cap->physical_height_mm)std::printf("  Physical size %u x %u mm\n",*cap->physical_width_mm,*cap->physical_height_mm);
+        }else report("display_capabilities",cap.error());
+        std::printf("  Modes for %llu:\n",(unsigned long long)id);auto modes=p.display_modes(id,[](void*,const DisplayMode& m) noexcept {std::printf("    %ux%u %.2f Hz %u bpp%s%s\n",m.width,m.height,m.refresh_hz,m.bits_per_pixel,m.current?" current":"",m.preferred?" preferred":"");return true;});report("display_modes",modes);}
 }
 void geometry(Platform& p,Window w) {
     auto s=p.metrics(w);if(!s){report("metrics",s.error());return;}
@@ -154,16 +167,17 @@ struct PadDemo {
         for(std::size_t i=count;i<previous.size();++i)if(previous[i].connected)std::printf("Pad slot %zu removed\n",i);
         previous.resize(count);errors.resize(count);
         bool any=false;unsigned connected=0;
-        static constexpr std::array buttons{PadButton::up,PadButton::down,PadButton::left,PadButton::right,PadButton::start,PadButton::back,PadButton::left_stick,PadButton::right_stick,PadButton::left_shoulder,PadButton::right_shoulder,PadButton::a,PadButton::b,PadButton::x,PadButton::y};
-        static constexpr const char* names[]={"D-pad up","D-pad down","D-pad left","D-pad right","Start","Back","L3","R3","LB","RB","A","B","X","Y"};
+        static constexpr std::array buttons{PadButton::up,PadButton::down,PadButton::left,PadButton::right,PadButton::start,PadButton::back,PadButton::left_stick,PadButton::right_stick,PadButton::left_shoulder,PadButton::right_shoulder,PadButton::a,PadButton::b,PadButton::x,PadButton::y,PadButton::guide,PadButton::left_trigger_button,PadButton::right_trigger_button,PadButton::touchpad,PadButton::share,PadButton::misc1,PadButton::misc2,PadButton::misc3,PadButton::paddle_left1,PadButton::paddle_left2,PadButton::paddle_right1,PadButton::paddle_right2,PadButton::capture,PadButton::microphone,PadButton::c,PadButton::z};
+        static constexpr const char* names[]={"D-pad up","D-pad down","D-pad left","D-pad right","Start","Back","L3","R3","LB","RB","A","B","X","Y","Guide","LT button","RT button","Touchpad","Share","Misc1","Misc2","Misc3","Left paddle 1","Left paddle 2","Right paddle 1","Right paddle 2","Capture","Microphone","C","Z"};
         for(std::uint32_t i=0;i<count;++i) {
             auto pad=pads.read(i);if(!pad){if(!errors[i])report("gamepad read",pad.error());errors[i]=true;continue;}errors[i]=false;
             const auto& old=previous[i];
             if(old.connected!=pad->connected)std::printf("Pad slot %u %s\n",i,pad->connected?"connected":"disconnected");
             if(pad->connected) {
                 any=true;++connected;
+                if(force||!old.connected){auto n=pads.raw_buttons(i);if(n){std::vector<NativeButton> raw(*n);auto got=pads.raw_buttons(i,raw);if(got){for(std::size_t k=0;k<*got;++k)std::printf("Pad %u native button=%u held=%d\n",i,raw[k].code,int(raw[k].down));}else report("raw pad buttons",got.error());}else if(n.error().code!=Error::unsupported)report("raw pad buttons",n.error());}
                 if(force||!old.connected||pad->buttons!=old.buttons||pad->lx!=old.lx||pad->ly!=old.ly||pad->rx!=old.rx||pad->ry!=old.ry||pad->lt!=old.lt||pad->rt!=old.rt) {
-                    std::printf("Pad %u buttons=0x%04X sticks=(%d,%d) (%d,%d) triggers=(%u,%u) packet=%u\n",i,unsigned(pad->buttons),int(pad->lx),int(pad->ly),int(pad->rx),int(pad->ry),unsigned(pad->lt),unsigned(pad->rt),pad->packet);
+                    std::printf("Pad %u buttons=0x%08X sticks=(%d,%d) (%d,%d) triggers=(%u,%u) packet=%u\n",i,unsigned(pad->buttons),int(pad->lx),int(pad->ly),int(pad->rx),int(pad->ry),unsigned(pad->lt),unsigned(pad->rt),pad->packet);
                 }
                 for(std::size_t b=0;b<buttons.size();++b)if(pad->pressed(buttons[b],old)||pad->released(buttons[b],old))std::printf("Pad %u %s %s\n",i,names[b],pad->down(buttons[b])?"pressed":"released");
             }
@@ -183,7 +197,7 @@ void help() {
     std::puts("\n=== Controls (on key release, either window) ===\n"
         "F1/F2/F3 attention brief/until focused/cancel\n"
         "F4/F5/F6/F7 system/custom/animated/default cursor\n"
-        "F8/F9 taskbar progress on/off; F10 displays; F11 copy; F12 paste\n"
+        "F8/F9 taskbar progress on/off; F10 displays/HDR/VRR; F11 copy; F12 paste; F14 center\n"
         "1 rescan devices; 2 create/destroy second window; 3 geometry\n"
         "4 toggle fullscreen; 5 toggle border; 6 minimize; 7 maximize; 8 restore\n"
         "9 toggle always on top; 0 toggle opacity; R resize; T title; M move\n"
@@ -194,24 +208,41 @@ void help() {
         "D cycle system/light/dark theme; X toggle maximize; Z toggle minimize\n"
         "Y toggle caption/text/border colors; K cycle native corner style; Q cycle backdrop\n"
         "S show/hide secondary; U raise main; F focus main; I print held input state\n"
+        "E native message; G native file dialog; --opengl startup option when built\n"
         "Escape closes the demo. Window controls target the main window. Drop files onto it.\n"
         "Some features are unavailable on certain backends; status is printed explicitly.");
 }
 }
-int main() {
+int main(int argc,char** argv) {
     using namespace tpl;
     // Immediate diagnostic output, not a library performance setting.
     std::setvbuf(stdout,nullptr,_IONBF,0);
     Platform p;
-    auto init=p.init({.event_mode=EventMode::events,.raw_mouse=true,
+    bool use_gl=argc>1&&std::string_view(argv[1])=="--opengl";
+#if !TPL_OPENGL
+    if(use_gl){std::puts("Build with TPL_OPENGL=ON to use this option.");return 1;}
+#endif
+    Config cfg{.event_mode=EventMode::events,.raw_mouse=true,
         .error_handler=[](void*,AsyncError e) noexcept {report("async operation",e.status);},
-        .drop_handler=[](void*,Window w,std::string_view path) noexcept {std::printf("[window %llu] file dropped: %.*s\n",(unsigned long long)w,int(path.size()),path.data());}});
-    if(!init&&init.code==Error::unsupported){report("init with raw mouse",init);init=p.init({.event_mode=EventMode::events,.error_handler=[](void*,AsyncError e) noexcept {report("async operation",e.status);},.drop_handler=[](void*,Window w,std::string_view path) noexcept {std::printf("[window %llu] file dropped: %.*s\n",(unsigned long long)w,int(path.size()),path.data());}});}
+        .drop_handler=[](void*,Window w,std::string_view path) noexcept {std::printf("[window %llu] file dropped: %.*s\n",(unsigned long long)w,int(path.size()),path.data());},
+        .raw_keyboard=true,
+        .raw_handler=[](void*,Window w,const RawSample& r) noexcept {if(r.kind==RawKind::keyboard)std::printf("[window %llu] raw keyboard id=0x%llx key=%u released=%d flags=0x%X\n",(unsigned long long)w,(unsigned long long)r.device,r.code,int(r.released),r.flags);else if(r.flags)std::printf("[window %llu] raw mouse id=0x%llx buttons=0x%X wheel=%d\n",(unsigned long long)w,(unsigned long long)r.device,r.flags,r.wheel);},
+        .composition_handler=[](void*,Window w,std::string_view preedit,std::uint32_t cursor) noexcept {std::printf("[window %llu] IME preedit=%.*s cursor=%u\n",(unsigned long long)w,int(preedit.size()),preedit.empty()?"":preedit.data(),cursor);}};
+    auto init=p.init(cfg);
+    if(!init&&init.code==Error::unsupported){report("init with optional raw input/IME",init);cfg.raw_mouse=false;cfg.raw_keyboard=false;cfg.raw_handler=nullptr;cfg.composition_handler=nullptr;init=p.init(cfg);}
     if(!init){report("init",init);return 1;}
     std::printf("tpl comprehensive demo, backend=%s\n",backend_name(p.backend()));
-    auto window=p.create({.title="tpl | window and input demo",.width=1000,.height=640});
+    auto window=p.create({.title="tpl | window and input demo",.width=1000,.height=640,.graphics=use_gl?GraphicsApi::opengl:GraphicsApi::automatic});
     if(!window){report("create",window.error());(void)p.shutdown();return 1;}
     Window main=*window,secondary=0;
+    ButtonState held;
+#if TPL_OPENGL
+    gl::Context graphics;
+    if(use_gl){auto s=graphics.create(p,main);if(!s){report("OpenGL context",s);(void)p.shutdown();return 1;}result("OpenGL context",s);result("OpenGL initial drawable",graphics.resize(1000,640));result("OpenGL present",graphics.swap());}
+#endif
+#if TPL_DX12
+    if(p.backend()==Backend::win32)std::puts("DX12 adapter built; use tpl::dx12::create_swapchain with your renderer's DIRECT queue.");
+#endif
     // Keep the native window appearance and default limits until requested.
     result("file drops",p.window_action(main,WindowAction::accept_files,1));
     const std::array<ImageCursorFrame,2> frames{{{{icon,32,32},250000000,16,16},{{alternate,32,32},250000000,16,16}}};
@@ -236,21 +267,26 @@ int main() {
     std::vector<Key> actions;
     for(;;) {
         if(auto s=p.update();!s){report("update",s);ok=false;break;}
-        bool close_secondary=false,rescan=false,display_change=false;
+        bool close_secondary=false,rescan=false,display_change=false,drawable_changed=false;
         actions.clear();
         const auto consumed_events=p.events().size();
         // All changes to the platform happen AFTER this borrowed event view is consumed.
         for(const auto& e:p.events()) {
+            report("button tracking",held.apply(main,e));
             if(log_motion||(e.type!=EventType::mouse_move&&e.type!=EventType::raw_mouse))print_event(e);
             if(e.type==EventType::close_requested){if(e.window==main)quit=true;else if(e.window==secondary)close_secondary=true;}
             if(e.type==EventType::key_down&&e.code==unsigned(Key::escape))quit=true;
             if(e.type==EventType::key_up)actions.push_back(static_cast<Key>(e.code));
             if(e.type==EventType::device_changed)rescan=true;
             if(e.type==EventType::display_changed)display_change=true;
+            if(e.window==main&&(e.type==EventType::pixel_resized||e.type==EventType::exposed))drawable_changed=true;
             if(e.window==main&&e.type==EventType::focus_lost)confined=false;
         }
         if(quit)break;
         if(auto s=p.state_view(main);!s){report("state_view",s.error());ok=false;break;}else if((*s)->close_requested)break;
+#if TPL_OPENGL
+        if(use_gl&&drawable_changed){auto st=p.state_view(main);if(st&&(*st)->pixel_width&&(*st)->pixel_height){result("OpenGL drawable resize",graphics.resize((*st)->pixel_width,(*st)->pixel_height));report("OpenGL present",graphics.swap());}}
+#endif
         if(close_secondary){auto s=p.destroy(secondary);result("destroy second window",s);if(s)secondary=0;}
         for(auto key:actions) {
             switch(key) {
@@ -264,6 +300,7 @@ int main() {
             case Key::f8:result("taskbar progress",p.taskbar_progress(main,ProgressState::normal,650));break;
             case Key::f9:result("clear progress",p.taskbar_progress(main,ProgressState::none));break;
             case Key::f10:display_change=true;break;
+            case Key::f14:result("center window",p.center_window(main));break;
             case Key::f11:result("copy clipboard",p.set_clipboard("tpl demo clipboard"));break;
             case Key::f12:{auto s=p.request_clipboard();result("request clipboard",s);clipboard_pending=bool(s);break;}
             case Key::digit1:case Key::f13:rescan=true;break;
@@ -295,7 +332,11 @@ int main() {
             case Key::s:if(secondary){auto s=p.show(secondary,!second_visible);result("show/hide second window",s);if(s)second_visible=!second_visible;}break;
             case Key::u:result("raise window",p.window_action(main,WindowAction::raise));break;
             case Key::f:result("focus window",p.window_action(main,WindowAction::focus));break;
-            case Key::i:{auto state=p.state_view(main);if(state){const auto& in=(*state)->input;std::printf("Held input: cursor=(%d,%d) buttons=0x%08X delta=(%lld,%lld) wheel=(%lld,%lld) focused=%d\n",in.x,in.y,in.buttons,(long long)in.dx,(long long)in.dy,(long long)in.wheel_x,(long long)in.wheel_y,int(in.focused));for(unsigned k=1;k<512;++k)if(in.key(k))std::printf("  held %s (HID=%u)\n",key_name(static_cast<Key>(k)),k);}else report("state_view",state.error());break;}
+            case Key::i:{auto state=p.state_view(main);if(state){const auto& in=(*state)->input;std::printf("Held input: cursor=(%d,%d) buttons=0x%08X delta=(%lld,%lld) wheel=(%lld,%lld) focused=%d\n",in.x,in.y,in.buttons,(long long)in.dx,(long long)in.dy,(long long)in.wheel_x,(long long)in.wheel_y,int(in.focused));for(unsigned k=1;k<Input::key_capacity;++k)if(in.key(k))std::printf("  held %s (key=%u)\n",key_name(static_cast<Key>(k)),k);}else report("state_view",state.error());for(auto b:held.held())std::printf("  held domain=%u code=%u\n",unsigned(b.domain),b.code);break;}
+#if TPL_DIALOGS
+            case Key::e:{auto r=dialog::message(p,main,{"tpl","Native message dialog",dialog::Buttons::yes_no_cancel,dialog::Icon::information});if(r)std::printf("Dialog choice: %u\n",unsigned(*r));else report("message dialog",r.error());break;}
+            case Key::g:{auto r=dialog::file(p,main,{dialog::FileMode::open,"Select files",true},[](void*,std::string_view path)noexcept{std::printf("Selected: %.*s\n",int(path.size()),path.data());return true;});if(r)std::printf("File dialog accepted: %d\n",int(*r));else report("file dialog",r.error());break;}
+#endif
             case Key::l:log_motion=!log_motion;std::printf("Motion logging %s\n",log_motion?"on":"off");break;
 #if TPL_GAMEPAD
             case Key::p:pads.toggle();break;case Key::v:pads.rumble();break;
@@ -321,6 +362,7 @@ int main() {
         // Win32/AppKit can deliver synchronous events during window mutations.
         // Report those before the next update clears the borrowed event buffer.
         for(const auto& e:p.events().subspan(consumed_events)) {
+            report("button tracking",held.apply(main,e));
             if(log_motion||(e.type!=EventType::mouse_move&&e.type!=EventType::raw_mouse))print_event(e);
         }
         // An event-driven desktop demo, not a render benchmark. P disables pad sampling.
@@ -331,6 +373,9 @@ int main() {
     }
 #if TPL_GAMEPAD
     if(pads.ready){pads.stop_rumble();pads.pads.shutdown();}
+#endif
+#if TPL_OPENGL
+    if(graphics.valid()){auto r=graphics.destroy();report("OpenGL destroy",r);if(!r)ok=false;}
 #endif
     auto s=p.shutdown();report("shutdown",s);std::puts("tpl demo stopped.");return ok&&s?0:1;
 }

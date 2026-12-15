@@ -17,6 +17,7 @@ constexpr DeviceKind& operator|=(DeviceKind& a, DeviceKind b) noexcept {return a
     return kind!=DeviceKind::unknown && (static_cast<unsigned>(kinds)&static_cast<unsigned>(kind))==static_cast<unsigned>(kind);
 }
 enum class DeviceAccess : std::uint8_t {unknown, readable, not_readable};
+enum class DeviceNameSource : std::uint8_t { unknown, hardware, system };
 struct DeviceInfo {
     DeviceKind kinds{};
     std::string_view name{}, path{}; // UTF-8, borrowed for the visitor call only
@@ -24,6 +25,7 @@ struct DeviceInfo {
     std::optional<std::uint32_t> vendor_id{}, product_id{}, usage_page{}, usage{};
     std::optional<std::uint32_t> button_count{}, key_count{}, function_key_count{}, sample_rate{};
     DeviceAccess access{};
+    DeviceNameSource name_source{}; // actual API source, never a compiled product-name table
 };
 using DeviceVisitor=bool(*)(void*,const DeviceInfo&) noexcept;
 // Explicit, synchronous inventory. No background thread, persistent cache, logging,
@@ -32,4 +34,7 @@ using DeviceVisitor=bool(*)(void*,const DeviceInfo&) noexcept;
 // Missing properties are empty optionals/views. On unsupported platforms returns
 // Error::unsupported. A successful empty inventory is distinct from an error.
 [[nodiscard]] Status enumerate_devices(DeviceVisitor visitor,void* context=nullptr) noexcept;
+// Android host passes its current thread's JNIEnv* (opaque here). No Java VM is
+// retained and no native Android headers leak into the application-facing API.
+[[nodiscard]] Status enumerate_android_devices(void* jni_env,DeviceVisitor visitor,void* context=nullptr) noexcept;
 }

@@ -1,3 +1,22 @@
+# Verification 0.8.1
+
+Linux x86-64, GCC 14.2, C++26 mode (supported subset), Release/LTO, OpenGL and DX12 modules ON. Tests: 11/11 full configuration; 9/9 snapshots OFF; 8/8 minimal headless, no threading/gamepad/HID/joystick/dialogs. Native XCB, desktop/RandR and Mesa OpenGL 4.5 smoke tests passed. New tests exercise 2048 distinct raw button IDs with growth, UINT32_MAX, duplicate presses, releases, independent domains, focus loss and compile-time bindings. No physical controllers, Windows, Wayland, Apple, Android, Vulkan SDK or native GCC 16 reflection verification. DX12 on Linux checks API/unsupported behavior only.
+
+Interleaved empty headless frame runs, same build options snapshots OFF/threading ON/LTO, 0.8.0 medians: 3.24911, 2.86083, 3.39086 ns; 0.8.1: 2.79845, 3.37622, 4.01977 ns. Median across three runs 3.249 vs 3.376 ns; run-to-run spread overlaps, insufficient to establish a regression or gain. No direct SDL3 benchmark. `sizeof(Input)` measured with identical GCC 14.2 options: 120 -> 96 bytes (-20%); `sizeof(WindowState)` 168 -> 144 bytes (-14.3%). No new RSS or idle measurements.
+
+# Verification 0.8.0
+
+Linux x86-64, GCC 14.2, C++26 mode (supported subset), Release/LTO, XCB, OpenGL and DX12 modules ON. Full snapshots/threading: 10/10 CTest passed. Snapshots OFF: 8/8 CTest passed. Native XCB display test under Xvfb verified enumeration, query, current mode no-op, centering and window/display association. Native XCB and desktop/clipboard tests passed. XCB EGL OpenGL 4.5 Core Mesa test passed. The EDID unit test verifies synthetic HDR metadata, invalid checksums, truncation and normalization. No physical HDR/VRR monitor, real mode switch, Windows/DX12, macOS, Wayland, Android/iOS, Vulkan SDK or GCC 16 reflection validation.
+
+Interleaved frame benchmark, same Release/LTO flags, snapshots OFF/threading ON, OpenGL/DX12 ON, headless: 0.7.0 median ns per run = 3.13922, 3.20973, 2.83653; 0.8.0 = 3.15007, 3.29792, 2.85687. Medians across runs: 3.13922 vs 3.15007 ns (+0.35%, within observed variability). No measured meaningful regression in this synthetic empty-frame benchmark. No new memory, idle or SDL3 measurement. No new query/monitor polling in update().
+
+# Verification 0.7.0
+
+- Linux x86-64, GCC 14.2, Release, C++26 mode (supported subset), XCB, OpenGL/DX12 modules ON, default snapshots/threading, LTO OFF: 9/9 CTest PASS. Native XCB smoke, desktop clipboard/RandR tests, and XCB EGL context test under Xvfb passed. Mesa 25.0.7 reported OpenGL 4.5 Core; tested context creation, presentation, release/rebind and destruction. The DX12 test on Linux validates unsupported/API behavior, not a real swapchain.
+- Unified X11 demonstration passed synthetic input tests (before the final empty-headless fast path change). No physical peripheral testing.
+- Release/LTO with threading ON and snapshots OFF: three interleaved empty-headless benchmark runs (median ns per update, nine million-iteration samples per process). 0.6.5: 4.60529, 3.73919, 3.56675; 0.7.0 final: 3.63919, 3.54984, 3.41986. The initial new build regressed due to different LTO inlining decisions; the final build bypasses the slow pump path when headless, snapshots disabled and no commands pending. Shared-host timing is noisy. These results do not prove native window performance or superiority over SDL3. No new RSS or idle power measurements.
+- Windows, macOS, iOS, Android, native Wayland, Vulkan SDK and native C++26 reflection unavailable here. New platform-specific sources require real compilation and runtime validation.
+
 # Verification 0.6.5 (native appearance)
 
 - Linux x86-64, GCC 14.2, C++26 mode (supported subset), Release/LTO XCB: 7/7 CTest PASS, native XCB smoke and desktop tests PASS, X11 unified demonstration under Xvfb/XTest PASS including new shortcuts and explicit unsupported responses. Snapshots OFF, gamepad/HID OFF: 5/5 CTest PASS and demo compiled.

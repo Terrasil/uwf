@@ -13,6 +13,8 @@ int main(){using namespace tpl;
  const char text[]="tpl clipboard UTF-8 \xc4\x85\xf0\x9f\x8c\x8d";
  CHECK(p.set_clipboard(text));CHECK(p.request_clipboard());auto size=p.clipboard();CHECK(size&&*size==sizeof(text)-1);char buf[128]{};CHECK(p.clipboard(buf));CHECK(std::strcmp(buf,text)==0);char small[1];CHECK(p.clipboard(small).error().code==Error::buffer_too_small);
  if(p.backend()==Backend::xcb){
+  std::uintptr_t display=0;bool named=false;struct Data{std::uintptr_t* id;bool* named;};Data data{&display,&named};CHECK(p.displays([](void* c,const DisplayInfo& d)noexcept{auto& x=*static_cast<Data*>(c);*x.id=d.id;*x.named=!d.name.empty();return false;},&data));if(named){unsigned modes=0;CHECK(p.display_modes(display,[](void* c,const DisplayMode& m)noexcept{CHECK(m.width&&m.height);++*static_cast<unsigned*>(c);return true;},&modes));CHECK(modes>0);std::printf("RandR output and %u modes verified\n",modes);}
+  CHECK(p.set_resizable(*w,false));CHECK(p.resize(*w,360,260));CHECK(p.set_resizable(*w,true));CHECK(p.window_action(*w,WindowAction::bordered,0));CHECK(p.window_action(*w,WindowAction::bordered,1));
   Platform other;CHECK(other.init());CHECK(other.request_clipboard());CHECK(other.clipboard().error().code==Error::not_ready);
   bool received=false;for(int i=0;i<100;++i){CHECK(p.poll());CHECK(other.poll());auto r=other.clipboard(buf);if(r){CHECK(*r==sizeof(text)-1);CHECK(std::strcmp(buf,text)==0);received=true;break;}CHECK(r.error().code==Error::not_ready);CHECK(other.wait(1));}CHECK(received);CHECK(other.shutdown());
  }

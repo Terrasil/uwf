@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <tpl/keys.hpp>
+#include <tpl/display.hpp>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -45,12 +46,17 @@ struct PointerAttributes {std::uint16_t pressure{};std::int16_t tilt_x{},tilt_y{
 [[nodiscard]] constexpr PointerAttributes pointer_attributes(const Event& e) noexcept {
     auto v=static_cast<std::uint64_t>(e.native);return {static_cast<std::uint16_t>(v),static_cast<std::int16_t>(v>>16),static_cast<std::int16_t>(v>>32),bool(v&(1ull<<48)),bool(v&(1ull<<49))};
 }
-enum class MouseButton : std::uint8_t { left, middle, right, x1, x2 };
+// Standard indices, not bit masks. Any additional button index uses the raw event / ButtonState API.
+enum class MouseButton : std::uint32_t { left, middle, right, x1, x2, button6, button7, button8, button9, button10, button11, button12, button13, button14, button15, button16, button17, button18, button19, button20, button21, button22, button23, button24, button25, button26, button27, button28, button29, button30, button31, button32 };
 enum class EventMode : std::uint8_t { state, events, hybrid };
-struct Input { std::array<std::uint64_t,8> keys{}; std::uint32_t buttons{}; std::int32_t x{},y{}; std::int64_t dx{},dy{},wheel_x{},wheel_y{}; bool focused{};
-    [[nodiscard]] constexpr bool button(MouseButton b) const noexcept { const auto k=static_cast<unsigned>(b); return k<32 && (buttons & (std::uint32_t{1}<<k)); }
+struct Input { // Fast common-key cache, not the hardware input limit.
+    static constexpr std::size_t key_capacity=static_cast<std::size_t>(Key::keyboard_light_up)+1;
+    static constexpr std::size_t button_capacity=32;
+    std::array<std::uint64_t,(key_capacity+63)/64> keys{}; std::uint32_t buttons{}; std::int32_t x{},y{}; std::int64_t dx{},dy{},wheel_x{},wheel_y{}; bool focused{};
+    [[nodiscard]] constexpr bool button(MouseButton b) const noexcept { return button(static_cast<std::uint32_t>(b)); }
+    [[nodiscard]] constexpr bool button(std::uint32_t k) const noexcept {return k<button_capacity && (buttons & (std::uint32_t{1}<<k));}
     [[nodiscard]] constexpr bool key(Key k) const noexcept {return k!=Key::unknown && key(static_cast<std::uint32_t>(k));}
-    [[nodiscard]] constexpr bool key(std::uint32_t k) const noexcept { return k<512 && (keys[k/64] & (std::uint64_t{1}<<(k%64))); }
+    [[nodiscard]] constexpr bool key(std::uint32_t k) const noexcept { return k!=0 && k<key_capacity && (keys[k/64] & (std::uint64_t{1}<<(k%64))); }
     [[nodiscard]] constexpr bool pressed(Key k,const Input& previous) const noexcept {return key(k)&&!previous.key(k);}
     [[nodiscard]] constexpr bool released(Key k,const Input& previous) const noexcept {return !key(k)&&previous.key(k);}
     [[nodiscard]] constexpr bool pressed(MouseButton b,const Input& previous) const noexcept {return button(b)&&!previous.button(b);}
@@ -69,17 +75,26 @@ enum class CornerStyle : std::uint8_t { system, square, rounded, small_rounded }
 enum class Backdrop : std::uint8_t { system, none, mica, acrylic, mica_alt };
 struct Rgb { std::uint8_t r{},g{},b{}; };
 struct Rect {std::int32_t x{},y{};std::uint32_t width{},height{};};
-struct DisplayInfo {std::uintptr_t id{};Rect bounds{},work_area{};std::uint32_t pixel_width{},pixel_height{};float refresh_hz{},scale{};bool primary{};};
-struct DisplayMode {std::uint32_t width{},height{},bits_per_pixel{};float refresh_hz{};};
+struct DisplayInfo {std::uintptr_t id{};Rect bounds{},work_area{};std::uint32_t pixel_width{},pixel_height{};float refresh_hz{},scale{};bool primary{};std::string_view name{};};
+struct DisplayMode {std::uint32_t width{},height{},bits_per_pixel{};float refresh_hz{};std::uintptr_t native_id{};bool current{},preferred{};};
 using DisplayVisitor=bool(*)(void*,const DisplayInfo&) noexcept;
 using ModeVisitor=bool(*)(void*,const DisplayMode&) noexcept;
 // Native window metrics. Coordinates follow the backend's desktop coordinate system.
 struct WindowMetrics {Rect client{},frame{};float scale{};};
 // File paths are transient UTF-8 views, valid only during the explicitly registered callback.
 using DropHandler=void(*)(void*,Window,std::string_view) noexcept;
-struct WindowDesc { std::string_view title="tpl"; std::uint32_t width=1280,height=720; bool visible=true,resizable=true; Theme theme=Theme::system; bool maximizable=true,minimizable=true; };
+// Optional per-device raw data, separate from ordinary logical key/mouse events.
+// device is a backend-local transient ID matching DeviceInfo::native_id on Win32.
+enum class RawKind : std::uint8_t { mouse, keyboard };
+struct RawSample {RawKind kind{};std::uintptr_t device{};std::int32_t x{},y{};std::uint32_t code{},flags{};std::int32_t wheel{};bool absolute{},released{};};
+using RawHandler=void(*)(void*,Window,const RawSample&) noexcept;
+// UTF-8 preedit; valid only for the call. Empty text ends/clears composition.
+// Cursor is the native UTF-16 code-unit index on Win32, not a byte offset.
+using CompositionHandler=void(*)(void*,Window,std::string_view,std::uint32_t cursor_utf16) noexcept;
+enum class GraphicsApi : std::uint8_t { automatic, vulkan, opengl, direct3d12 };
+struct WindowDesc { std::string_view title="tpl"; std::uint32_t width=1280,height=720; bool visible=true,resizable=true; Theme theme=Theme::system; bool maximizable=true,minimizable=true; GraphicsApi graphics=GraphicsApi::automatic; };
 struct WindowState { Window id{}; std::uint32_t width{},height{}; bool close_requested{},visible{}; Input input{}; std::int32_t x{},y{}; std::uint32_t pixel_width{},pixel_height{}; bool minimized{},maximized{},fullscreen{}; };
-struct NativeHandle { Backend backend{}; void* connection{}; std::uintptr_t window{}; };
+struct NativeHandle { Backend backend{}; void* connection{}; std::uintptr_t window{}; std::uintptr_t native_window{}; };
 // Mobile: host passes its current native window or CAMetalLayer, on the UI/owner thread.
 struct MobileSurface { void* handle{}; std::uint32_t width{},height{}; };
 enum class CommandType : std::uint8_t { resize, show, hide, destroy, request_close, window_action };
@@ -89,7 +104,7 @@ struct Command { CommandType type{}; Window window{}; std::uint32_t width{},heig
 enum class AsyncSource : std::uint8_t { native_event, posted_command };
 struct AsyncError { Status status{}; Window window{}; AsyncSource source{}; CommandType command{}; EventType event{}; };
 using ErrorHandler = void (*)(void* context, AsyncError error) noexcept;
-struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; bool timestamp_events=true; bool text_input=true; DropHandler drop_handler=nullptr; void* drop_context=nullptr; };
+struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; bool timestamp_events=true; bool text_input=true; DropHandler drop_handler=nullptr; void* drop_context=nullptr; bool raw_keyboard=false; RawHandler raw_handler=nullptr; void* raw_context=nullptr; CompositionHandler composition_handler=nullptr; void* composition_context=nullptr; };
 namespace detail {
 // No throwing allocation, no fixed capacity. Allocates only on growth.
 template<class T, std::size_t Inline=0> requires std::is_trivially_copyable_v<T>
@@ -146,6 +161,15 @@ class Platform {
     void report_async(AsyncError) noexcept;
     void reset_frame() noexcept;
     Status pump() noexcept;
+    Status pump_slow() noexcept;
+    [[nodiscard]] bool idle_headless() const noexcept {
+        if constexpr(snapshots_enabled) return false;
+        else {
+            if(backend_!=Backend::headless) return false;
+            if constexpr(threading_enabled) return !pending_ready_.load(std::memory_order_acquire);
+            else return true;
+        }
+    }
     detail::Record* find(Window) noexcept;
     Status check() const noexcept;
     Status publish() noexcept;
@@ -184,9 +208,22 @@ public:
     [[nodiscard]] Status displays(DisplayVisitor,void* context=nullptr) noexcept;
     [[nodiscard]] Status display_modes(std::uintptr_t display,ModeVisitor,void* context=nullptr) noexcept;
     [[nodiscard]] Result<WindowMetrics> metrics(Window) noexcept;
+    // Cold, explicit queries; no monitor polling in update(). IDs are transient.
+    [[nodiscard]] Result<DisplayCapabilities> display_capabilities(std::uintptr_t display) noexcept;
+    [[nodiscard]] Result<std::uintptr_t> window_display(Window) noexcept;
+    [[nodiscard]] Status center_window(Window,std::uintptr_t display=0) noexcept;
+    // Explicit temporary desktop mode change. No automatic changes during create/update.
+    [[nodiscard]] Status set_display_mode(std::uintptr_t display,const DisplayMode&) noexcept;
+    // Explicit OS-wide HDR setting, where a native HDR-specific API exists.
+    [[nodiscard]] Status set_display_hdr(std::uintptr_t display,bool enabled) noexcept;
+    [[nodiscard]] Status restore_display_mode(std::uintptr_t display,const DisplayMode& original) noexcept {return set_display_mode(display,original);}
+    [[nodiscard]] Status set_fullscreen(Window w,bool enabled) noexcept {return window_action(w,WindowAction::fullscreen,enabled);}
+    [[nodiscard]] Status set_bordered(Window w,bool enabled) noexcept {return window_action(w,WindowAction::bordered,enabled);}
+    [[nodiscard]] Status set_always_on_top(Window w,bool enabled) noexcept {return window_action(w,WindowAction::always_on_top,enabled);}
     // UTF-8 clipboard text; size excludes terminating NUL. Empty destination queries required bytes.
     // No implicit allocation in the public API. Unsupported backends return an error.
     [[nodiscard]] Status set_clipboard(std::string_view) noexcept;
+    [[nodiscard]] Status set_text_input_rect(Window,Rect) noexcept;
     // XCB: starts asynchronous transfer; pump events before reading. Other supported platforms read directly.
     [[nodiscard]] Status request_clipboard() noexcept;
     [[nodiscard]] Result<std::size_t> clipboard(std::span<char> destination={}) noexcept;

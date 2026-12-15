@@ -31,9 +31,13 @@ struct NativeOps {
     static Status wait(Platform&,std::uint32_t) noexcept;
     static Status displays(Platform&,DisplayVisitor,void*) noexcept;
     static Status modes(Platform&,std::uintptr_t,ModeVisitor,void*) noexcept;
+    static Result<DisplayCapabilities> display_caps(Platform&,std::uintptr_t) noexcept;
+    static Status change_mode(Platform&,std::uintptr_t,const DisplayMode&) noexcept;
+    static Status change_hdr(Platform&,std::uintptr_t,bool) noexcept;
     static Result<WindowMetrics> metrics(Platform&,std::uintptr_t) noexcept;
     static Status set_clipboard(Platform&,std::string_view) noexcept;
     static Status request_clipboard(Platform&) noexcept;
+    static Status text_input_rect(Platform&,std::uintptr_t,Rect) noexcept;
     static Result<std::size_t> clipboard(Platform&,std::span<char>) noexcept;
     static Status wake_init(Platform&) noexcept;
     static void wake_shutdown(Platform&) noexcept;
