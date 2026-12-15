@@ -24,3 +24,20 @@ return {};}
 Status NativeOps::action(Platform&,std::uintptr_t,WindowAction,std::int32_t,std::int32_t) noexcept{return {Error::unsupported};}
 #endif
 }
+
+namespace tpl::detail {
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_XCB) && !defined(TPL_NATIVE_COCOA)
+Status NativeOps::icon(Platform&,std::uintptr_t,ImageView) noexcept{return {Error::unsupported};}
+Status NativeOps::cursor(Platform&,std::uintptr_t,SystemCursor) noexcept{return {Error::unsupported};}
+Status NativeOps::cursor(Platform&,std::uintptr_t,ImageView,std::uint32_t,std::uint32_t) noexcept{return {Error::unsupported};}
+Status NativeOps::flash(Platform&,std::uintptr_t,Attention) noexcept{return {Error::unsupported};}
+Status NativeOps::warp(Platform&,std::uintptr_t,std::int32_t,std::int32_t) noexcept{return {Error::unsupported};}
+#endif
+#if !defined(TPL_NATIVE_WIN32) && !defined(TPL_NATIVE_XCB) && !defined(TPL_NATIVE_COCOA) && !defined(TPL_NATIVE_WAYLAND)
+Status NativeOps::limits(Platform&,std::uintptr_t,SizeLimits) noexcept{return {Error::unsupported};}
+#endif
+}
+
+#if !defined(TPL_NATIVE_WIN32)
+namespace tpl::detail {Status NativeOps::progress(Platform&,std::uintptr_t,ProgressState,std::uint32_t) noexcept{return {Error::unsupported};}}
+#endif

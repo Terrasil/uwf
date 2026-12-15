@@ -1,7 +1,7 @@
 #pragma once
 #include <tpl/platform.hpp>
 namespace tpl {
-// Compile-time binding table. Key codes are native physical codes in v0.1.
+// Compile-time binding table. Key codes use the common USB HID physical key values.
 struct Binding {std::uint32_t action,key;std::uint32_t required_modifier_key=UINT32_MAX;};
 template<Binding... B> struct ActionMap {
     static_assert(((B.key<512 && (B.required_modifier_key<512||B.required_modifier_key==UINT32_MAX))&&...));

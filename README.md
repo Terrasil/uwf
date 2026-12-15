@@ -1,6 +1,6 @@
 # tpl
 
-Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.3.0, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
+Cross-platform C++ windowing and input library with optional Vulkan integration. No renderer, SDL or GLFW dependency. This is version 0.5.1, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
 
 ## Windows (MinGW)
 
@@ -69,7 +69,7 @@ int main()
 }
 ```
 
-`update(window)` resets frame deltas, pumps native events and posted commands, publishes snapshots and returns `Result<bool>`: `true` for open, `false` for a close request or a destruction during the pump, and `std::unexpected(Status)` on failure. `update()` updates all windows and returns `Status`. For multiple windows, use one `update()` per application frame and query individual states. Use `begin_frame()` and `poll()` separately only if explicit control is required. No sleep is imposed by `update()`. The idle example calls native `wait(16)` to avoid busy looping.
+`update(window)` resets frame deltas, pumps native events and posted commands, publishes snapshots and returns `Result<bool>`: `true` for open, `false` for a close request or a destruction during the pump, and `std::unexpected(Status)` on failure. `update()` updates all windows and returns `Status`. For multiple windows, use one `update()` per application frame and query individual states. Use `begin_frame()` and `poll()` separately only if explicit control is required. No sleep is imposed by `update()`. The silent minimal example (`tpl_minimal_example`) calls native `wait(16)` to avoid busy looping. The default `tpl_example` is now the input diagnostic demo.
 
 ## Error policy
 
@@ -92,12 +92,43 @@ A successful `post()` means enqueueing succeeded, not that the command executed 
 
 The `error_name()` helper and `EventType::command_failed` from 0.2 were removed. Code that consumed command failure events must migrate to the handler or check the result of `poll()`/`update()`.
 
-`window_action(window, WindowAction::move, x, y)` and `window_action(window, WindowAction::fullscreen, 1)` are examples of the extended API. Opacity uses integer permille (0..1000). Unimplemented operations return `Error::unsupported`. On X11/Wayland, compositor requests are asynchronous, and a successful request is not confirmation that the window manager applied it. In 0.2 XCB does not yet track confirmed maximized/fullscreen state. Cocoa position uses native bottom-left coordinates. Native Win32 coordinates depend on the application's DPI awareness setting. No universal DPI abstraction yet.
+`window_action(window, WindowAction::move, x, y)` and `window_action(window, WindowAction::fullscreen, 1)` are examples of the extended API. Opacity uses integer permille (0..1000). Unimplemented operations return `Error::unsupported`. On X11/Wayland, compositor requests are asynchronous, and a successful request is not confirmation that the window manager applied it. In XCB does not yet track confirmed maximized/fullscreen state. Cocoa position uses native bottom-left coordinates. Native Win32 coordinates depend on the application's DPI awareness setting. No universal DPI abstraction yet.
 
-`begin_frame()` clears retained events and deltas. `poll()` executes posted commands and publishes a copy for `snapshot()`. `post()` is thread-safe, asynchronous, not a synchronous dispatch; it does not wake the owner. Native mutators must be called on the owner thread. `events()`, `state()`, native handles, lifecycle and initialization are not general concurrent APIs. `wait()` is owner-only and is not suitable for mobile UI callbacks. No automatic error popups, logging, or fatal termination for ordinary returned errors. Explicit shutdown is required. Native handles are borrowed; on Cocoa/iOS `NativeHandle::window` represents a CAMetalLayer, on Wayland a wl_surface. Do not destroy them yourself.
+`begin_frame()` clears retained events and deltas. `poll()` executes posted commands and publishes a copy for `snapshot()` only when snapshots are enabled. `post()` is thread-safe, asynchronous, not a synchronous dispatch; it does not wake the owner. Native mutators must be called on the owner thread. `events()`, `state()`, native handles, lifecycle and initialization are not general concurrent APIs. `wait()` is owner-only and is not suitable for mobile UI callbacks. No automatic error popups, logging, or fatal termination for ordinary returned errors. Explicit shutdown is required. Native handles are borrowed; on Cocoa/iOS `NativeHandle::window` represents a CAMetalLayer, on Wayland a wl_surface. Do not destroy them yourself.
 
-The library uses portable C++ and AutoVec-friendly algorithms, no manual SIMD/assembly. C++26 mode is available where toolchain supports it; implementation currently uses a C++23 subset. Static reflection is not implemented. Inline buffers grow when required; this is not a guarantee of zero allocations. No measured performance advantage over SDL yet.
+The library uses portable C++ and AutoVec-friendly algorithms, no manual SIMD/assembly. C++26 mode is available where toolchain supports it; implementation currently uses a C++23 subset. Optional compile-time enum reflection is available with a compatible compiler. Inline buffers grow when required; this is not a guarantee of zero allocations. No measured performance advantage over SDL yet.
 
 ## Vulkan
 
 Set `TPL_VULKAN=ON` to compile the adapter header against Vulkan SDK headers. The adapter does not link to a loader; the application supplies `vkGetInstanceProcAddr`. `tpl::vulkan::required_extensions(platform.backend())` lists WSI instance extensions; other required extensions (e.g. portability enumeration) are renderer responsibilities. Use `tpl::vulkan::create_surface(*platform.native_handle(window), instance, vkGetInstanceProcAddr)` after checking the handle and instance. Destroy surfaces before destroying/replacing native windows/layers. Vulkan API version and GPU feature support are determined by the driver, not tpl.
+
+## Performance profiles and input example
+
+`TPL_THREADING=OFF` removes the owner-thread check and cross-thread command queue path; all access must then be confined to the owner thread. `TPL_SNAPSHOTS=OFF` removes automatic state publication. Use `state_view()` on the owner thread for a borrowed view without copying. An owner-thread view must not survive the next mutating owner call. Use `TPL_THREADING=ON -DTPL_SNAPSHOTS=OFF` for cross-thread posting without state copies. Commands still require the owner to pump; the API does not automatically wake or dispatch every operation. Use `EventMode::hybrid` for retained button/key transitions and aggregated movement. Use `EventMode::state` if only current state matters (individual button transitions are discarded).
+
+Run `tpl_example` (or `tpl_input_example`) for a diagnostic example with key presses/releases, mouse buttons and exact click coordinates, held button state, wheel, and optional gamepad reads. Common physical keys now use USB HID usage codes (`tpl::Key`); native mapping remains incomplete for uncommon keys and some platforms. Button event coordinates come from the native event rather than the most recent cursor position. The example prints only for diagnostics, waits up to 8 ms to avoid a busy loop, and samples gamepad slots; a production renderer should choose its own sampling/wait policy. The library does not log or impose a wait.
+
+`TPL_GAMEPAD=ON` adds the separate `tpl::Gamepads` module (`<tpl/gamepad.hpp>`). It supports Windows XInput, Linux evdev, Apple GameController (source only), and caller-supplied providers for mobile or custom devices. A disconnected Windows or previously opened Linux slot returns a successful state with `connected=false`. Call `refresh()` explicitly to rescan Linux devices and `count()` for the current number of slots. No scanning or pad polling happens in `Platform::update()`. `TPL_GAMEPAD=OFF` excludes the module. XInput uses a Windows system DLL; it does not require SDL or a MinGW runtime DLL. Actual Windows compilation and physical controllers have not yet been verified. Gamepad edge detection compares samples and can miss transitions between samples. Linux evdev uses standard axis mappings and kernel snapshots; device-specific remapping and full joystick/sensor support are missing. Apple rumble and stable device identity are not implemented.
+
+## Window extras (0.5.0)
+
+```cpp
+std::array<std::uint32_t, 16 * 16> pixels{};
+pixels.fill(0xff2088ff);
+(void)platform.set_icon(window, {pixels, 16, 16});
+(void)platform.set_cursor(window, tpl::SystemCursor::hand);
+(void)platform.set_cursor(window, {pixels, 16, 16}, 4, 4);
+(void)platform.flash(window, tpl::Attention::until_focused);
+(void)platform.taskbar_progress(window, tpl::ProgressState::normal, 650);
+(void)platform.size_limits(window, {320, 200, 1920, 1080});
+```
+
+All operations return typed status. Production code should inspect each status, especially `unsupported`. Images use straight-alpha numeric `0xAARRGGBB`. XCB custom cursor uses monochrome fallback; Win32 supports color. `tpl::ImageCursorAnimation` in `<tpl/image_cursor_animation.hpp>` uses caller-owned pixels/time and updates native cursors only when a frame changes; native cursor creation may allocate at transitions. One animation object per window/cursor. Run `tpl_window_features_example`: F1/F2/F3 request/cancel attention, F4/F5/F6/F7 select cursor or animation, F8/F9 show/clear taskbar progress (Win32), Escape exits.
+
+## HID and reflection
+
+`TPL_HID=ON` exposes `<tpl/hid.hpp>` with `enumerate_hid`, explicit device open/close, report reads/writes and feature reports. Windows and Linux source support input/output/feature reports; macOS IOKit source supports enumeration, open/close and output/feature reports, not asynchronous input reports. Android and iOS raw HID are not implemented. Device permissions and report layouts are application responsibilities. Windows timeout uses overlapped I/O; Linux uses poll/nonblocking I/O. Use actual report lengths and IDs from the device descriptor.
+
+`TPL_REFLECTION=ON` requires GCC 16+ and C++26; enables `-freflection` and compile-time enum metadata in `<tpl/reflection.hpp>`. It is optional and not verified in the GCC 14.2 environment. It does not generate a native backend automatically.
+
+On Android, `<tpl/android_input.hpp>` translates a subset of NDK keyboard, pointer, touch and gamepad events supplied by a host. The host owns the activity, looper, device identity, hotplug and lifetime. Forward events after `begin_frame()` and before `poll()` so the frame's events are not cleared by `update()`. iOS still requires host event forwarding. See `docs/STATUS.md` for platform differences.

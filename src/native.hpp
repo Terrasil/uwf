@@ -18,6 +18,13 @@ struct NativeOps {
     static void* connection(Platform&) noexcept;
     static std::uintptr_t surface_handle(Platform&,std::uintptr_t) noexcept;
     static Status action(Platform&,std::uintptr_t,WindowAction,std::int32_t,std::int32_t) noexcept;
+    static Status icon(Platform&,std::uintptr_t,ImageView) noexcept;
+    static Status cursor(Platform&,std::uintptr_t,SystemCursor) noexcept;
+    static Status cursor(Platform&,std::uintptr_t,ImageView,std::uint32_t,std::uint32_t) noexcept;
+    static Status flash(Platform&,std::uintptr_t,Attention) noexcept;
+    static Status progress(Platform&,std::uintptr_t,ProgressState,std::uint32_t) noexcept;
+    static Status limits(Platform&,std::uintptr_t,SizeLimits) noexcept;
+    static Status warp(Platform&,std::uintptr_t,std::int32_t,std::int32_t) noexcept;
     static Status attach(Platform&,Window,MobileSurface) noexcept;
     static Status detach(Platform&,Window) noexcept;
     static Status wait(Platform&,std::uint32_t) noexcept;

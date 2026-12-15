@@ -11,7 +11,7 @@ constexpr auto anim=CursorAnimation::create(frames);static_assert(anim.has_value
 using Map=ActionMap<Binding{1,20},Binding{2,22,10}>;Input input{};input.keys[0]=(1ull<<20)|(1ull<<22);CHECK(Map::active<1>(input));CHECK(!Map::active<2>(input));input.keys[0]|=1ull<<10;CHECK(Map::active<2>(input));
 for(auto mode:{EventMode::state,EventMode::events,EventMode::hybrid}){
 Platform p; CHECK(!p.poll());CHECK(p.init({.backend=Backend::headless,.event_mode=mode,.event_reserve=1,.window_reserve=1,.command_reserve=1}));CHECK(!p.init());CHECK(!p.create({.width=0}));auto a=p.create();CHECK(a);auto w=*a;CHECK(p.begin_frame());
-for(unsigned i=0;i<512;i++){CHECK(p.inject({EventType::key_down,w,1,0,0,i}));CHECK(p.state(w)->input.key(i));}
+for(unsigned i=0;i<512;i++){CHECK(p.inject({EventType::key_down,w,1,0,0,i}));CHECK(p.state(w)->input.key(i)==(i!=0));}
 for(unsigned i=0;i<512;i++){CHECK(p.inject({EventType::key_up,w,1,0,0,i}));CHECK(!p.state(w)->input.key(i));}
 for(int i=0;i<10000;i++){CHECK(p.inject({EventType::raw_mouse,w,1,2,-3}));}
 CHECK(p.state(w)->input.dx==20000);CHECK(p.state(w)->input.dy==-30000);CHECK(p.events().size()==(mode==EventMode::events?11024:mode==EventMode::hybrid?1024:0));CHECK(p.poll());CHECK(p.snapshot(w)->input.dx==20000);CHECK(p.begin_frame());CHECK(p.state(w)->input.dx==0);CHECK(p.events().empty());
