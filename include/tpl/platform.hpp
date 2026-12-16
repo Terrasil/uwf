@@ -74,6 +74,11 @@ enum class Theme : std::uint8_t { system, light, dark };
 enum class CornerStyle : std::uint8_t { system, square, rounded, small_rounded };
 enum class Backdrop : std::uint8_t { system, none, mica, acrylic, mica_alt };
 struct Rgb { std::uint8_t r{},g{},b{}; };
+// Rational constraints; zero/zero means no bound.
+enum class HitTest : std::uint8_t { normal, draggable, resize_top_left, resize_top, resize_top_right, resize_right, resize_bottom_right, resize_bottom, resize_bottom_left, resize_left };
+using HitTestHandler=HitTest(*)(void*,Window,std::int32_t,std::int32_t) noexcept;
+struct AspectRatio {std::uint32_t width{},height{};};
+struct AspectLimits {AspectRatio minimum{},maximum{};};
 struct Rect {std::int32_t x{},y{};std::uint32_t width{},height{};};
 struct DisplayInfo {std::uintptr_t id{};Rect bounds{},work_area{};std::uint32_t pixel_width{},pixel_height{};float refresh_hz{},scale{};bool primary{};std::string_view name{};};
 struct DisplayMode {std::uint32_t width{},height{},bits_per_pixel{};float refresh_hz{};std::uintptr_t native_id{};bool current{},preferred{};};
@@ -81,19 +86,25 @@ using DisplayVisitor=bool(*)(void*,const DisplayInfo&) noexcept;
 using ModeVisitor=bool(*)(void*,const DisplayMode&) noexcept;
 // Native window metrics. Coordinates follow the backend's desktop coordinate system.
 struct WindowMetrics {Rect client{},frame{};float scale{};};
+// Desktop coordinates in the same coordinate system as WindowMetrics. Only bits
+// in known_buttons are reported by the OS; the rest are not assumed released.
+struct GlobalPointer {std::int32_t x{},y{};std::uint32_t buttons{},known_buttons{};[[nodiscard]] constexpr std::optional<bool> button(MouseButton b)const noexcept {auto i=static_cast<std::uint32_t>(b);if(i>=32||!(known_buttons&(std::uint32_t{1}<<i)))return {};return bool(buttons&(std::uint32_t{1}<<i));}};
 // File paths are transient UTF-8 views, valid only during the explicitly registered callback.
 using DropHandler=void(*)(void*,Window,std::string_view) noexcept;
 // Optional per-device raw data, separate from ordinary logical key/mouse events.
 // device is a backend-local transient ID matching DeviceInfo::native_id on Win32.
 enum class RawKind : std::uint8_t { mouse, keyboard };
-struct RawSample {RawKind kind{};std::uintptr_t device{};std::int32_t x{},y{};std::uint32_t code{},flags{};std::int32_t wheel{};bool absolute{},released{};};
+enum class RawControl : std::uint8_t { packet, motion, button, key };
+struct RawSample {RawKind kind{};std::uintptr_t device{};std::int32_t x{},y{};std::uint32_t code{},flags{};std::int32_t wheel{};bool absolute{},released{};RawControl control{};std::uint32_t native_code{};};
 using RawHandler=void(*)(void*,Window,const RawSample&) noexcept;
 // UTF-8 preedit; valid only for the call. Empty text ends/clears composition.
 // Cursor is the native UTF-16 code-unit index on Win32, not a byte offset.
 using CompositionHandler=void(*)(void*,Window,std::string_view,std::uint32_t cursor_utf16) noexcept;
-enum class GraphicsApi : std::uint8_t { automatic, vulkan, opengl, direct3d12 };
+enum class GraphicsApi : std::uint8_t { automatic, vulkan, opengl, direct3d12, metal };
 struct WindowDesc { std::string_view title="tpl"; std::uint32_t width=1280,height=720; bool visible=true,resizable=true; Theme theme=Theme::system; bool maximizable=true,minimizable=true; GraphicsApi graphics=GraphicsApi::automatic; };
 struct WindowState { Window id{}; std::uint32_t width{},height{}; bool close_requested{},visible{}; Input input{}; std::int32_t x{},y{}; std::uint32_t pixel_width{},pixel_height{}; bool minimized{},maximized{},fullscreen{}; };
+// Eager, caller-owned views. Data are copied before set_clipboard_formats returns.
+struct ClipboardFormat { std::string_view mime; std::span<const std::byte> bytes; };
 struct NativeHandle { Backend backend{}; void* connection{}; std::uintptr_t window{}; std::uintptr_t native_window{}; };
 // Mobile: host passes its current native window or CAMetalLayer, on the UI/owner thread.
 struct MobileSurface { void* handle{}; std::uint32_t width{},height{}; };
@@ -104,7 +115,7 @@ struct Command { CommandType type{}; Window window{}; std::uint32_t width{},heig
 enum class AsyncSource : std::uint8_t { native_event, posted_command };
 struct AsyncError { Status status{}; Window window{}; AsyncSource source{}; CommandType command{}; EventType event{}; };
 using ErrorHandler = void (*)(void* context, AsyncError error) noexcept;
-struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; bool timestamp_events=true; bool text_input=true; DropHandler drop_handler=nullptr; void* drop_context=nullptr; bool raw_keyboard=false; RawHandler raw_handler=nullptr; void* raw_context=nullptr; CompositionHandler composition_handler=nullptr; void* composition_context=nullptr; };
+struct Config { Backend backend=Backend::automatic; EventMode event_mode=EventMode::hybrid; std::size_t event_reserve=256,window_reserve=4,command_reserve=64; bool raw_mouse=false; ErrorHandler error_handler=nullptr; void* error_context=nullptr; bool timestamp_events=true; bool text_input=true; DropHandler drop_handler=nullptr; void* drop_context=nullptr; bool raw_keyboard=false; RawHandler raw_handler=nullptr; void* raw_context=nullptr; CompositionHandler composition_handler=nullptr; void* composition_context=nullptr; bool raw_batch=false; };
 namespace detail {
 // No throwing allocation, no fixed capacity. Allocates only on growth.
 template<class T, std::size_t Inline=0> requires std::is_trivially_copyable_v<T>
@@ -122,6 +133,10 @@ public:
     }
     bool push(T t) noexcept { if(size_==cap_){ auto n=cap_>std::numeric_limits<std::size_t>::max()/2?cap_+1:std::max<std::size_t>(8,cap_*2);if(n<=cap_||!reserve(n))return false;} p_[size_++]=t; return true; }
     bool assign(std::span<const T> values) noexcept {if(!reserve(values.size()))return false;if(!values.empty())std::copy(values.begin(),values.end(),p_);size_=values.size();return true;}
+    bool append(std::span<const T> values) noexcept { // non-aliasing source
+        if(values.size()>static_cast<std::size_t>(PTRDIFF_MAX)/sizeof(T)-size_||!reserve(size_+values.size()))return false;
+        if(!values.empty())std::copy(values.begin(),values.end(),p_+size_);size_+=values.size();return true;
+    }
     void clear() noexcept {size_=0;} void erase(std::size_t i) noexcept {if(i<size_){p_[i]=p_[--size_];}}
     std::span<T> view() noexcept {return {p_,size_};} std::span<const T> view() const noexcept {return {p_,size_};}
     std::size_t size() const noexcept{return size_;} T& operator[](std::size_t i) noexcept{return p_[i];}
@@ -138,7 +153,7 @@ public:
         std::copy_n(p_,size_,b.inline_.data());p_=b.p_;cap_=b.cap_;b.p_=b.inline_.data();b.cap_=Inline;std::swap(size_,b.size_);
     }
 };
-struct Record { WindowState state{}; std::uintptr_t native{}; std::array<std::int64_t,8> native_saved{}; std::uintptr_t icon{},cursor{}; bool cursor_override{},cursor_owned{}; SizeLimits limits{}; std::uint16_t high_surrogate{}; bool mouse_inside{},confined{},passthrough{},passthrough_layered{},native_bordered=true,native_resizable=true,native_maximizable=true,native_minimizable=true; Theme theme=Theme::system; };
+struct Record { WindowState state{}; std::uintptr_t native{}; std::array<std::int64_t,8> native_saved{}; std::uintptr_t icon{},cursor{}; bool cursor_override{},cursor_owned{}; SizeLimits limits{}; std::uint16_t high_surrogate{}; bool mouse_inside{},confined{},passthrough{},passthrough_layered{},native_bordered=true,native_resizable=true,native_maximizable=true,native_minimizable=true; Theme theme=Theme::system; AspectLimits aspect{}; Window transient_parent{}; HitTestHandler hit_test{}; void* hit_context{}; bool modal{},relative_active{}; };
 enum class AppearanceAttribute : std::uint8_t { theme, caption_color, caption_text_color, border_color, corners, backdrop };
 struct NativeOps;
 struct NullMutex { void lock() noexcept {} void unlock() noexcept {} };
@@ -228,6 +243,33 @@ public:
     [[nodiscard]] Status request_clipboard() noexcept;
     [[nodiscard]] Result<std::size_t> clipboard(std::span<char> destination={}) noexcept;
     [[nodiscard]] Status size_limits(Window,SizeLimits) noexcept;
+    // Constraints apply to user resizing; native window manager controls layout.
+    [[nodiscard]] Status aspect_limits(Window,AspectLimits) noexcept;
+    [[nodiscard]] Result<AspectLimits> aspect_limits(Window) noexcept;
+    // Transient owner (not a reparented embedded child); zero removes ownership.
+    [[nodiscard]] Status set_transient_parent(Window,Window parent=0) noexcept;
+    [[nodiscard]] Status set_modal(Window,bool) noexcept;
+    [[nodiscard]] Status keyboard_grab(Window,bool) noexcept;
+    // Native alpha-mask shape, only on undecorated windows; nullopt restores default.
+    [[nodiscard]] Status set_window_shape(Window,std::optional<ImageView>,std::uint8_t alpha_threshold=1) noexcept;
+    // Callback may run synchronously inside OS calls; do not mutate the Platform from it.
+    [[nodiscard]] Status set_hit_test(Window,HitTestHandler,void* context=nullptr) noexcept;
+    // Inhibit the display screensaver for this Platform, not system-wide settings.
+    [[nodiscard]] Status inhibit_screensaver(bool) noexcept;
+    [[nodiscard]] Result<Rect> safe_area(Window) noexcept;
+    // Raw profile bytes. Empty destination queries size; no automatic color conversion.
+    [[nodiscard]] Result<std::size_t> window_icc_profile(Window,std::span<std::byte> destination={}) noexcept;
+    // Multiple MIME offers are published together. X11 retrieval is asynchronous.
+    [[nodiscard]] Status set_clipboard_formats(std::span<const ClipboardFormat>) noexcept;
+    // Arbitrary clipboard payload; replaces the current offer.
+    [[nodiscard]] Status set_clipboard_data(std::string_view mime,std::span<const std::byte>) noexcept;
+    [[nodiscard]] Status request_clipboard_data(std::string_view mime) noexcept;
+    [[nodiscard]] Result<std::size_t> clipboard_data(std::string_view mime,std::span<std::byte> destination={}) noexcept;
+    // Requires Config::raw_mouse; foreground-only, automatically released on focus loss.
+    [[nodiscard]] Status set_relative_mouse_mode(Window,bool) noexcept;
+    [[nodiscard]] Result<bool> relative_mouse_mode(Window) noexcept;
+    [[nodiscard]] Result<GlobalPointer> global_pointer() noexcept;
+    [[nodiscard]] Status warp_global_pointer(std::int32_t x,std::int32_t y) noexcept;
     [[nodiscard]] Status warp_cursor(Window,std::int32_t x,std::int32_t y) noexcept;
     [[nodiscard]] Status attach_surface(Window,MobileSurface) noexcept;
     [[nodiscard]] Status detach_surface(Window) noexcept;

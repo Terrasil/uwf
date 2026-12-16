@@ -48,7 +48,8 @@ Status Platform::init(Config c) noexcept {
     &&backend_!=Backend::uikit
 #endif
     )return fail(Error::unsupported);
-    if((c.raw_keyboard||c.composition_handler)&&backend_!=Backend::win32&&backend_!=Backend::headless)return fail(Error::unsupported);
+    if(c.raw_keyboard&&backend_!=Backend::win32&&backend_!=Backend::xcb&&backend_!=Backend::headless)return fail(Error::unsupported);
+    if(c.composition_handler&&backend_!=Backend::win32&&backend_!=Backend::headless)return fail(Error::unsupported);
     if(!windows_.reserve(c.window_reserve)||!events_.reserve(c.event_reserve))return fail(Error::out_of_memory);
     if constexpr(threading_enabled) if(!pending_.reserve(c.command_reserve)||!draining_.reserve(c.command_reserve))return fail(Error::out_of_memory);
     if constexpr(snapshots_enabled) if(!snapshots_.reserve(c.window_reserve))return fail(Error::out_of_memory);
@@ -57,10 +58,10 @@ Status Platform::init(Config c) noexcept {
     initialized_=true; if constexpr(threading_enabled){std::lock_guard lock(command_mutex_);accepting_=true;}return {};
 }
 Status Platform::shutdown() noexcept {if(auto s=check();!s)return s;if(active_poll_error_)return fail(Error::reentrant_call);if constexpr(threading_enabled){std::lock_guard lock(command_mutex_);accepting_=false;pending_.clear();pending_ready_.store(false,std::memory_order_relaxed);draining_.clear();}while(windows_.size()){auto s=destroy(windows_[windows_.size()-1].state.id);if(!s)return s;}if(backend_!=Backend::headless)NativeOps::shutdown(*this);if constexpr(threading_enabled)NativeOps::wake_shutdown(*this);initialized_=false;events_.clear();if constexpr(snapshots_enabled){std::lock_guard lock(snapshot_mutex_);snapshots_.clear();}return {};}
-Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos||d.theme>Theme::dark||d.graphics>GraphicsApi::direct3d12)return std::unexpected(fail(Error::invalid_argument));if(d.graphics==GraphicsApi::direct3d12&&backend_!=Backend::win32)return std::unexpected(fail(Error::unsupported));if(d.graphics==GraphicsApi::opengl&&(!TPL_OPENGL||backend_==Backend::headless||backend_==Backend::uikit))return std::unexpected(fail(Error::unsupported));if(backend_!=Backend::win32&&backend_!=Backend::cocoa&&(d.theme!=Theme::system||!d.maximizable||!d.minimizable))return std::unexpected(fail(Error::unsupported));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=&windows_[windows_.size()-1];r->state.pixel_width=d.width;r->state.pixel_height=d.height;r->native_resizable=d.resizable;r->native_maximizable=d.maximizable;r->native_minimizable=d.minimizable;r->theme=d.theme;if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;if(backend_==Backend::android||backend_==Backend::uikit){r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;}}return id;}
-Status Platform::destroy(Window w) noexcept {if(auto s=check();!s)return s;for(std::size_t i=0;i<windows_.size();++i)if(windows_[i].state.id==w){if(backend_!=Backend::headless){auto s=NativeOps::destroy(*this,windows_[i].native);if(!s)return s;}windows_.erase(i);return {};}return fail(Error::invalid_window);}
+Result<Window> Platform::create(WindowDesc d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!dimensions(d.width,d.height)||d.title.find('\0')!=std::string_view::npos||d.theme>Theme::dark||d.graphics>GraphicsApi::metal)return std::unexpected(fail(Error::invalid_argument));if(d.graphics==GraphicsApi::metal&&backend_!=Backend::cocoa&&backend_!=Backend::uikit)return std::unexpected(fail(Error::unsupported));if(d.graphics==GraphicsApi::direct3d12&&backend_!=Backend::win32)return std::unexpected(fail(Error::unsupported));if(d.graphics==GraphicsApi::opengl&&(!TPL_OPENGL||backend_==Backend::headless||backend_==Backend::uikit))return std::unexpected(fail(Error::unsupported));if(backend_!=Backend::win32&&backend_!=Backend::cocoa&&(d.theme!=Theme::system||!d.maximizable||!d.minimizable))return std::unexpected(fail(Error::unsupported));if(next_==0)return std::unexpected(fail(Error::id_exhausted));auto id=next_++;if(!windows_.push({{id,d.width,d.height,false,d.visible,{}},0}))return std::unexpected(fail(Error::out_of_memory));auto r=&windows_[windows_.size()-1];r->state.pixel_width=d.width;r->state.pixel_height=d.height;r->native_resizable=d.resizable;r->native_maximizable=d.maximizable;r->native_minimizable=d.minimizable;r->theme=d.theme;if(backend_!=Backend::headless){auto n=NativeOps::create(*this,id,d);if(!n){windows_.erase(windows_.size()-1);return std::unexpected(n.error());}r->native=*n;if(backend_==Backend::android||backend_==Backend::uikit){r->state.pixel_width=r->state.pixel_height=0;r->state.visible=false;}}return id;}
+Status Platform::destroy(Window w) noexcept {if(auto s=check();!s)return s;for(std::size_t i=0;i<windows_.size();++i)if(windows_[i].state.id==w){for(auto& child:windows_.view())if(child.transient_parent==w){auto s=set_transient_parent(child.state.id,0);if(!s)return s;}if(backend_!=Backend::headless){if(windows_[i].relative_active){if(auto s=NativeOps::relative(*this,windows_[i].native,false);!s)return s;}auto s=NativeOps::destroy(*this,windows_[i].native);if(!s)return s;}windows_.erase(i);return {};}return fail(Error::invalid_window);}
 Status Platform::resize(Window w,std::uint32_t x,std::uint32_t y) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(!dimensions(x,y))return fail(Error::invalid_argument);if(backend_!=Backend::headless)return NativeOps::resize(*this,r->native,x,y);r->state.pixel_width=x;r->state.pixel_height=y;return emit({EventType::resized,w,0,static_cast<int>(x),static_cast<int>(y)});}
-Status Platform::show(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(backend_!=Backend::headless){auto s=NativeOps::show(*this,r->native,b);if(!s)return s;}r->state.visible=b;return {};}
+Status Platform::show(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(backend_!=Backend::headless){if(!b&&r->relative_active){if(auto s=NativeOps::relative(*this,r->native,false);!s)return s;}auto s=NativeOps::show(*this,r->native,b);if(!s)return s;}r->state.visible=b;return {};}
 Status Platform::title(Window w,std::string_view t) noexcept {if(auto s=check();!s)return s;auto r=find(w);if(!r)return fail(Error::invalid_window);if(t.find('\0')!=std::string_view::npos)return fail(Error::invalid_argument);return backend_==Backend::headless?Status{}:NativeOps::title(*this,r->native,t);}
 Status Platform::emit(Event e) noexcept {auto* r=find(e.window);if(!r)return fail(Error::invalid_window);return emit(*r,e);}
 Status Platform::emit(detail::Record& record,Event e) noexcept {auto* r=&record;auto& i=r->state.input;
@@ -251,6 +252,21 @@ Status Platform::set_cursor(Window w,SystemCursor c) noexcept {if(auto s=check()
 Status Platform::set_cursor(Window w,ImageView img,std::uint32_t x,std::uint32_t y) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if(!img.valid()||x>=img.width||y>=img.height)return {Error::invalid_argument};return backend_==Backend::headless?Status{}:NativeOps::cursor(*this,r->native,img,x,y);}
 Status Platform::flash(Window w,Attention a) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if(a>Attention::until_focused)return {Error::invalid_argument};return backend_==Backend::headless?Status{}:NativeOps::flash(*this,r->native,a);}
 Status Platform::size_limits(Window w,SizeLimits l) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if((l.max_width&&l.min_width>l.max_width)||(l.max_height&&l.min_height>l.max_height)||std::max({l.min_width,l.min_height,l.max_width,l.max_height})>32767)return {Error::invalid_argument};if(backend_!=Backend::headless){if(auto s=NativeOps::limits(*this,r->native,l);!s)return s;}r->limits=l;return {};}
+Status Platform::set_relative_mouse_mode(Window w,bool enabled) noexcept {
+    if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};
+    if(backend_!=Backend::xcb&&backend_!=Backend::win32)return {Error::unsupported};
+    if(r->relative_active==enabled)return {};
+    if(enabled&&!config_.raw_mouse)return {Error::unsupported};
+    if(auto s=NativeOps::relative(*this,r->native,enabled);!s)return s;
+    r->state.input.dx=r->state.input.dy=0;
+    // Keep the relative-mode boundary free of stale motion; preserve all other event order.
+    auto pending=events_.view();std::size_t n=0;for(auto event:pending)if(event.window!=w||(event.type!=EventType::mouse_move&&event.type!=EventType::raw_mouse))pending[n++]=event;
+    while(events_.size()>n)events_.erase(events_.size()-1);
+    return {};
+}
+Result<bool> Platform::relative_mouse_mode(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto* r=find(w);if(!r)return std::unexpected(Status{Error::invalid_window});return r->relative_active;}
+Result<GlobalPointer> Platform::global_pointer() noexcept {if(auto s=check();!s)return std::unexpected(s);if(backend_==Backend::headless)return std::unexpected(Status{Error::unsupported});return NativeOps::global_pointer(*this);}
+Status Platform::warp_global_pointer(std::int32_t x,std::int32_t y) noexcept {if(auto s=check();!s)return s;if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::warp_global(*this,x,y);}
 Status Platform::warp_cursor(Window w,std::int32_t x,std::int32_t y) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};return backend_==Backend::headless?emit({EventType::mouse_move,w,0,x,y}):NativeOps::warp(*this,r->native,x,y);}
 }
 
@@ -267,3 +283,41 @@ Result<std::size_t> Platform::clipboard(std::span<char> dest) noexcept {if(auto 
 namespace tpl {Status Platform::request_clipboard() noexcept {if(auto s=check();!s)return s;if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::request_clipboard(*this);}}
 
 namespace tpl {Status Platform::set_text_input_rect(Window w,Rect r) noexcept {if(auto s=check();!s)return s;auto* win=find(w);if(!win)return {Error::invalid_window};if(r.width>INT32_MAX||r.height>INT32_MAX||std::int64_t(r.x)+r.width>INT32_MAX||std::int64_t(r.y)+r.height>INT32_MAX)return {Error::invalid_argument};if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::text_input_rect(*this,win->native,r);}}
+
+namespace tpl {
+namespace {
+constexpr bool valid_aspect(AspectRatio r) noexcept {return (!r.width&&!r.height)||(r.width&&r.height&&r.width<=32767&&r.height<=32767);}
+constexpr bool valid_mime(std::string_view m) noexcept {return !m.empty()&&m.size()<=255&&m.find('/')!=m.npos&&m.find('\0')==m.npos;}
+}
+Status Platform::aspect_limits(Window w,AspectLimits a) noexcept {
+    if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};
+    if(!valid_aspect(a.minimum)||!valid_aspect(a.maximum)||(a.minimum.width&&a.maximum.width&&std::uint64_t(a.minimum.width)*a.maximum.height>std::uint64_t(a.maximum.width)*a.minimum.height))return {Error::invalid_argument};
+    if(backend_!=Backend::headless){if(auto s=NativeOps::aspect(*this,r->native,a);!s)return s;}r->aspect=a;return {};
+}
+Result<AspectLimits> Platform::aspect_limits(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto* r=find(w);if(!r)return std::unexpected(Status{Error::invalid_window});return r->aspect;}
+Status Platform::set_transient_parent(Window w,Window parent) noexcept {
+    if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};auto* owner=parent?find(parent):nullptr;if(parent&&!owner)return {Error::invalid_window};
+    for(auto* q=owner;q;q=q->transient_parent?find(q->transient_parent):nullptr)if(q==r)return {Error::invalid_argument};
+    if(r->modal&&!owner){if(auto s=set_modal(w,false);!s)return s;}if(backend_!=Backend::headless){if(auto s=NativeOps::transient(*this,r->native,owner?owner->native:0);!s)return s;}r->transient_parent=parent;return {};
+}
+Status Platform::set_modal(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if(b&&!r->transient_parent)return {Error::invalid_argument};if(backend_==Backend::headless)return {Error::unsupported};auto s=NativeOps::modal(*this,r->native,b);if(s)r->modal=b;return s;}
+Status Platform::keyboard_grab(Window w,bool b) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};return backend_==Backend::headless?Status{Error::unsupported}:NativeOps::grab_keyboard(*this,r->native,b);}
+Status Platform::inhibit_screensaver(bool b) noexcept {if(auto s=check();!s)return s;return backend_==Backend::headless?Status{Error::unsupported}:NativeOps::screensaver(*this,b);}
+Result<Rect> Platform::safe_area(Window w) noexcept {if(auto s=check();!s)return std::unexpected(s);auto* r=find(w);if(!r)return std::unexpected(Status{Error::invalid_window});if(backend_==Backend::cocoa)return NativeOps::safe_area(*this,r->native);if(backend_==Backend::android||backend_==Backend::uikit)return std::unexpected(Status{Error::unsupported});return Rect{0,0,r->state.width,r->state.height};}
+Status Platform::set_clipboard_formats(std::span<const ClipboardFormat> formats) noexcept {
+    if(auto s=check();!s)return s;
+    if(formats.empty())return {Error::invalid_argument};
+    for(std::size_t i=0;i<formats.size();++i){if(!valid_mime(formats[i].mime))return {Error::invalid_argument};for(std::size_t j=0;j<i;++j)if(formats[i].mime==formats[j].mime)return {Error::invalid_argument};}
+    if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::set_formats(*this,formats);
+}
+Status Platform::set_clipboard_data(std::string_view m,std::span<const std::byte> d) noexcept {if(auto s=check();!s)return s;if(!valid_mime(m))return {Error::invalid_argument};if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::set_data(*this,m,d);}
+Status Platform::request_clipboard_data(std::string_view m) noexcept {if(auto s=check();!s)return s;if(!valid_mime(m))return {Error::invalid_argument};if(backend_==Backend::headless)return {Error::unsupported};return NativeOps::request_data(*this,m);}
+Result<std::size_t> Platform::clipboard_data(std::string_view m,std::span<std::byte> d) noexcept {if(auto s=check();!s)return std::unexpected(s);if(!valid_mime(m))return std::unexpected(Status{Error::invalid_argument});if(backend_==Backend::headless)return std::unexpected(Status{Error::unsupported});return NativeOps::get_data(*this,m,d);}
+}
+
+namespace tpl {
+Status Platform::set_window_shape(Window w,std::optional<ImageView> image,std::uint8_t threshold) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if(image&&(!image->valid()||!threshold||image->width!=r->state.width||image->height!=r->state.height||r->native_bordered))return {Error::invalid_argument};return backend_==Backend::headless?Status{Error::unsupported}:NativeOps::shape(*this,r->native,image,threshold);}
+Status Platform::set_hit_test(Window w,HitTestHandler cb,void* ctx) noexcept {if(auto s=check();!s)return s;auto* r=find(w);if(!r)return {Error::invalid_window};if(backend_!=Backend::win32)return {Error::unsupported};r->hit_test=cb;r->hit_context=ctx;return {};}
+}
+
+namespace tpl {Result<std::size_t> Platform::window_icc_profile(Window w,std::span<std::byte> d) noexcept {if(auto s=check();!s)return std::unexpected(s);auto* r=find(w);if(!r)return std::unexpected(Status{Error::invalid_window});if(backend_==Backend::headless)return std::unexpected(Status{Error::unsupported});return NativeOps::icc_profile(*this,r->native,d);}}

@@ -9,6 +9,11 @@ int main() {
     static_assert(!has_kind(DeviceKind::mouse,DeviceKind::keyboard));
     static_assert(!has_kind(DeviceKind::unknown,DeviceKind::unknown));
     if(enumerate_devices(nullptr).code!=Error::invalid_argument)return 1;
+    DeviceWatch watch;
+    if(watch.wait(0).error().code!=Error::not_initialized)return 4;
+    auto opened=watch.open();
+    if(opened){if(!watch.is_open()||watch.native_handle()<0||!watch.wait(0)||!watch.close())return 5;}
+    else if(opened.code!=Error::unsupported&&opened.code!=Error::native_failure)return 6;
     unsigned count=0;
     auto status=enumerate_devices([](void* c,const DeviceInfo& d) noexcept {
         ++*static_cast<unsigned*>(c);

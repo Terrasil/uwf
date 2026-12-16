@@ -1,6 +1,6 @@
 # tpl
 
-Cross-platform C++26 windowing and input library with optional Vulkan, OpenGL and Direct3D 12 integration. No renderer, SDL or GLFW dependency. This is version 0.8.1, an incomplete development release. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
+Cross-platform C++26 windowing and input library with optional Vulkan, OpenGL, Direct3D 12 and a native Metal layer accessor. No renderer, SDL or GLFW dependency. This is version 0.18.0, an incomplete development release. See `docs/SDL36_PARITY.md` for the scoped comparison with SDL 3.6. See `docs/STATUS.md` for feature coverage and `docs/TEST_RESULTS.md` for verified configurations.
 
 ## Windows (MinGW)
 
@@ -334,3 +334,59 @@ using Bindings = tpl::ButtonMap<tpl::WheelButton,
 `WheelButton`, `FlightButton`, `JoystickControl`, `ButtonBinding`, `ButtonMap` and `mapped_button` are reusable independent of driver or model. Runtime maps can be supplied as spans; unavailable/unmapped controls return an empty optional. Numeric native codes in the example are illustrative, not device defaults. Recompile consumers for the changed `Input`, `MouseButton` and `GamepadState` layouts. No built-in device name tables were added. Native reflection is still optional and not verified with GCC 16.2.
 
 References for code conventions: USB-IF HID Usage Tables (keyboard page 0x07, consumer page 0x0C), https://www.usb.org/hid ; Linux gamepad specification, https://kernel.org/doc/html/latest/input/gamepad.html .
+
+
+## Native peripheral and monitor extensions (0.9.0)
+
+No new third-party dependencies. The optional Windows monitor-control adapter links the system `dxva2` library. X11 passthrough uses the SHAPE wire protocol over the existing XCB connection. System SDKs, graphics drivers, XCB/Wayland and their development headers are still required for their corresponding backends. All new APIs are explicitly invoked; no new work is performed by `Platform::update()`.
+
+### HID report layouts
+
+`parse_hid_report(descriptor, visitor, context)` exposes input/output/feature fields, report ID, bit offset, element size/count, logical bounds, flags and ordered usage ranges without a model database. Usage spans are borrowed during the visitor. Save any needed field and usage metadata once at device discovery. `hid_read_value()` and `hid_write_value()` use caller-owned wire-format reports; scalar values of 1–32 bits are supported, including signed and non-byte-aligned fields. Reports without IDs must omit a transport's artificial zero prefix. The parser does not perform unit scaling, collection hierarchy enumeration or alternative local delimiters. Unsupported constructs return a typed error. It may deliver a valid prefix of a malformed descriptor before returning an error; discard such layouts. The callback can stop enumeration early. Do not write reports unless their device semantics are understood.
+
+On Windows `HidDecoder` uses the native preparsed-data API instead of requiring a raw descriptor. `init(device)`, `controls(visitor)`, `capacity()`, `report_bytes()`, `decode(report, output)` and `shutdown()` are explicit. Allocate output capacity once. `decode()` reuses scratch allocated at initialization and returns data indices/raw values. Buttons present in a report are ON; absent buttons for the same report ID are OFF. Value arrays and signed interpretation require additional handling. Native Windows code is not yet compiled/tested here.
+
+### Force feedback
+
+`Haptics` uses the Linux evdev force-feedback interface. Open a device path, query `capabilities()`, `upload(HapticDesc)`, `play(id)`, `stop(id)`, `erase(id)`, then `close()`. Supports driver-advertised rumble, constant, ramp, periodic, spring, damper, friction, inertia, gain and autocenter. Effect slots, duration units and limits are native; effects are not guaranteed on every controller. Requires write permission. No worker thread or periodic polling. Hardware verification remains necessary. Other OSes return unsupported for this module; the previous gamepad rumble API is unchanged. Disable with `TPL_HAPTICS=OFF`.
+
+### Physical monitor controls
+
+`physical_monitor_count(display)`, `monitor_control(display,index,MonitorControl::brightness/contrast)` and `set_monitor_control(...)` use native Win32 DDC/CI. These are physical monitor settings, not GPU exposure. Monitor indices are transient; use the current display inventory. Explicit setters validate the advertised range. Some monitors do not support these controls, and these native calls may be slow; invoke off the render path. Disable with `TPL_MONITOR_CONTROL=OFF`. Windows implementation is source-only here.
+
+### Device inventory notifications and window input shape
+
+`DeviceWatch` uses Linux inotify to signal input-node creation/removal/attribute changes. Call `open()`, `wait(timeout)` and `close()` explicitly, or integrate the borrowed pollable descriptor with an external event loop. This is independent of `Platform::wait()` and is not an automatic per-frame scan. A notification requests a fresh inventory, not a unique physical device. No udev dependency. XCB now implements `WindowAction::mouse_passthrough` through SHAPE 1.1, using an empty native input region and restoring the default on disable. Window-manager decorations can remain independently interactive.
+
+Unified example: F15 inspects HID layouts/haptic capabilities, F16 reads physical monitor controls, F17/F18 enable/disable passthrough for the second window, F19 opens or checks the device watcher. It never writes arbitrary HID reports or changes monitor brightness/contrast on startup. The example uses only `tpl` and C++ standard-library headers.
+
+See `docs/STATUS.md` and `docs/TEST_RESULTS.md` for platform coverage and actual tests; this is not full SDL3 parity.
+
+## Window and raw-input extensions (0.17.0)
+
+```cpp
+// Native aspect constraints and transient owner. Check each Status.
+auto ratio = platform.aspect_limits(window, {{16, 9}, {16, 9}});
+auto owner = platform.set_transient_parent(dialog, window);
+auto modal = platform.set_modal(dialog, true);
+auto safe = platform.safe_area(window);
+auto profile_size = platform.window_icc_profile(window);
+```
+
+The binary clipboard exposes caller-owned buffers; XCB retrieval requires requesting the MIME and pumping events. X11 XI2 raw mouse/keyboard input is available without libXi, optionally enabled through Config. An experimental Win32 raw batch option is off by default. See `docs/SDL36_PARITY.md` for exact behavior, backend coverage and limitations. The single comprehensive example adds F20–F24 for aspect, transient/modal, screensaver, binary clipboard and shape; F10 also queries ICC.
+
+This release does not claim complete SDL 3.6 equivalence.
+
+
+## Additional SDL-parity work (0.18.0)
+
+- `set_clipboard_formats(span<ClipboardFormat>)` publishes multiple eagerly copied payloads together. XCB advertises all targets; Cocoa uses an NSPasteboardItem; Win32 uses CF_UNICODETEXT and registered native formats, with a private length table for exact tpl-to-tpl binary lengths. Windows and Cocoa implementations are source-only. The Windows path does not implement CF_HTML or every native clipboard convention; binary data from other producers without the length table are returned at the reported allocation size. X11 still requires the source to pump its events, supports only one outstanding transfer, and does not implement INCR, lazy providers or a public MIME inventory API.
+- `VirtualJoystick` is an application-local source that can be opened through the existing `Joystick::open(source)` overload. Axes, buttons and POV hats are caller-defined, with no fixed hardware count. Its source must outlive the borrowed Joystick. One owner thread or caller synchronization is required; multiple opens drain the same queue. Detach before reconfiguration and close existing handles first. No system-wide virtual device or automatic Gamepads enumeration. Call `reserve_events()` before latency-sensitive publication; event recording can be disabled. Event storage may grow when the reserved capacity is exceeded. `VirtualSampleType` describes the virtual sample namespace; axes preserve caller-provided native codes.
+- `PreparedGamepadMapping::prepare()` resolves runtime semantic bindings against a stable raw-control layout. `read()` uses prepared indices and no allocation, validates codes/ranges, and returns a GamepadState. Missing semantic controls produce neutral values. Keep raw controls available if the application needs to distinguish unavailable controls. There is no bundled device database, automatic vendor-protocol mapping or SDL mapping-string parser in this release.
+- `set_relative_mouse_mode(window,true)` requires `Config::raw_mouse=true`, a focused desktop window and no competing pointer grab. Win32 and XCB hide/confine the cursor while raw deltas continue; XCB uses a grab-owned invisible cursor. It releases on focus loss, hiding, or destruction and must be explicitly re-enabled on focus regain. It clears already-buffered tpl motion at the explicit toggle boundary, not the native OS event queue. Native absolute position events can still occur and are not a substitute for raw deltas. Windows behavior is untested; its initial confinement rectangle may need resetting if the window moves/resizes while active. Other backends return unsupported.
+- `global_pointer()` and `warp_global_pointer()` use the native desktop coordinate system. `GlobalPointer::known_buttons` indicates which button states were queried. X11 core pointer queries provide only three conventional buttons, on the connection's screen. Win32 provides five conventional buttons. Cocoa uses AppKit desktop coordinates and converts to Core Graphics for warping. Permissions, compositor policy and actual pointer position can differ. These are explicit queries/requests, never implicit per-frame polling.
+- `GraphicsApi::metal` and `tpl::metal::layer()` expose the existing borrowed native CAMetalLayer on Cocoa, or one supplied by the UIKit host. The renderer owns the device, pixel format and presentation. No new Metal view lifecycle abstraction or tested Apple SDK build.
+
+Example keys: **A** relative mouse mode; **I** desktop pointer plus held input; **F23** simultaneous text/binary clipboard; **Backspace** virtual joystick demonstration. There is still just one example, using only tpl and standard C++ headers.
+
+These additions are opt-in/cold-path functionality; they do not prove full SDL 3.6 parity. See the current parity tracker and test results for precise limitations.

@@ -10,6 +10,7 @@ for lib, name, args, rest in [
  (X,'XFree',[D],I), (X,'XSetInputFocus',[D,W,I,W],I), (X,'XSync',[D,I],I),
  (X,'XCloseDisplay',[D],I), (X,'XStringToKeysym',[C.c_char_p],W), (X,'XKeysymToKeycode',[D,W],C.c_ubyte),
  (T,'XTestFakeKeyEvent',[D,U,I,W],I), (T,'XTestFakeButtonEvent',[D,U,I,W],I),
+ (T,'XTestFakeRelativeMotionEvent',[D,I,I,W],I),
  (T,'XTestFakeMotionEvent',[D,I,I,I,W],I)]:
  f=getattr(lib,name);f.argtypes=args;f.restype=rest
 with tempfile.TemporaryFile() as output:
@@ -40,6 +41,10 @@ with tempfile.TemporaryFile() as output:
   T.XTestFakeButtonEvent(d,1,1,0);T.XTestFakeButtonEvent(d,1,0,0)
   T.XTestFakeButtonEvent(d,4,1,0);T.XTestFakeButtonEvent(d,4,0,0);X.XSync(d,0)
   await_output('mouse_up left (0) at (40,50)')
+  T.XTestFakeRelativeMotionEvent(d,7,9,0);X.XSync(d,0)
+  await_output('raw keyboard id=')
+  await_output('raw mouse button id=')
+  await_output('dx=7 dy=9')
   key('F4');await_output('[ok] system cursor')
   key('F5');await_output('[ok] custom cursor')
   key('F6');time.sleep(.35);key('F7');await_output('[ok] default cursor')
@@ -51,7 +56,7 @@ with tempfile.TemporaryFile() as output:
   key('p');time.sleep(.05)
   key('Escape');p.wait(timeout=5)
   out=content();print(out)
-  for expected in ['=== Native input inventory ===','=== Displays ===','key_down A (HID=4','key_up A (HID=4', 'mouse_down left (0) at (40,50)', 'mouse_up left (0) at (40,50)', 'scroll a=0 b=120','key_down escape (HID=41','tpl demo stopped.']:
+  for expected in ['=== Native input inventory ===','=== Displays ===','key_down A (key=4','key_up A (key=4', 'mouse_down left (0) at (40,50)', 'mouse_up left (0) at (40,50)', 'scroll a=0 b=120','key_down escape (key=41','tpl demo stopped.']:
    assert expected in out,expected
   assert p.returncode==0
  finally:

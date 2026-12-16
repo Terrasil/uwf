@@ -25,6 +25,21 @@ struct NativeOps {
     static Status flash(Platform&,std::uintptr_t,Attention) noexcept;
     static Status progress(Platform&,std::uintptr_t,ProgressState,std::uint32_t) noexcept;
     static Status limits(Platform&,std::uintptr_t,SizeLimits) noexcept;
+    static Result<Rect> safe_area(Platform&,std::uintptr_t) noexcept;
+    static Result<std::size_t> icc_profile(Platform&,std::uintptr_t,std::span<std::byte>) noexcept;
+    static Status shape(Platform&,std::uintptr_t,std::optional<ImageView>,std::uint8_t) noexcept;
+    static Status aspect(Platform&,std::uintptr_t,AspectLimits) noexcept;
+    static Status transient(Platform&,std::uintptr_t,std::uintptr_t) noexcept;
+    static Status modal(Platform&,std::uintptr_t,bool) noexcept;
+    static Status grab_keyboard(Platform&,std::uintptr_t,bool) noexcept;
+    static Status screensaver(Platform&,bool) noexcept;
+    static Status set_formats(Platform&,std::span<const ClipboardFormat>) noexcept;
+    static Status set_data(Platform&,std::string_view,std::span<const std::byte>) noexcept;
+    static Status request_data(Platform&,std::string_view) noexcept;
+    static Result<std::size_t> get_data(Platform&,std::string_view,std::span<std::byte>) noexcept;
+    static Status relative(Platform&,std::uintptr_t,bool) noexcept;
+    static Result<GlobalPointer> global_pointer(Platform&) noexcept;
+    static Status warp_global(Platform&,std::int32_t,std::int32_t) noexcept;
     static Status warp(Platform&,std::uintptr_t,std::int32_t,std::int32_t) noexcept;
     static Status attach(Platform&,Window,MobileSurface) noexcept;
     static Status detach(Platform&,Window) noexcept;
@@ -51,6 +66,7 @@ struct NativeOps {
 #endif
     static std::uintptr_t handle(Platform& p,Window w) noexcept {auto* r=p.find(w);return r?r->native:0;}
     static Record* record(Platform& p,std::uintptr_t n) noexcept {return p.find(lookup(p,n));}
+    static std::size_t window_count(Platform& p) noexcept {return p.windows_.size();}
     static bool has_window(Platform& p) noexcept {return p.windows_.size()!=0;}
 
 };

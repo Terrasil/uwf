@@ -1,3 +1,37 @@
+# Status 0.18.0
+
+Development release extending 0.17.0; **not full SDL 3.6 parity**. See [SDL36_PARITY.md](SDL36_PARITY.md) for updated gaps. No new external dependency. Linux/XCB and headless were built and tested; Windows, Cocoa, mobile and Wayland remain unverified.
+
+| Feature | Implementation | Verification |
+|---|---|---|
+| Virtual joystick source | Native-independent, shared Joystick read interface; dynamic controls, optional queued events | Synthetic tests incl. 2048 buttons, axes, hats, partial queue reads, detach |
+| Prepared runtime gamepad mappings | Semantic binding resolution once; validated direct-index reads | Synthetic tests incl. inverted axes, trigger ranges, large raw button index, invalid mappings |
+| Multi-format clipboard | XCB, Win32, Cocoa | XCB tested two independent clients; Windows/Cocoa source-only |
+| Relative mouse mode | XCB, Win32, raw_mouse required | X11 XTest dx=7/dy=9, focus-loss/hide/destroy; Win32 source-only |
+| Global pointer query/warp | XCB, Win32, Cocoa | XCB tested, Win32/Cocoa source-only |
+| Metal layer accessor | Existing Cocoa CAMetalLayer or UIKit host-supplied layer | Unsupported-path test on headless; Apple source-only |
+| Unified demo | A, I, F23 and Backspace extensions | Builds on Linux, native feature tests separately |
+
+No new mandatory per-frame polling or worker thread. Virtual device reads are not OS-wide enumeration; relative mode releases on focus loss and does not automatically re-engage. No automatic mapping database, full clipboard target listing/INCR/lazy provider, full Metal lifecycle, or new mobile/Wayland backend implementation. Historical release status follows.
+
+# Status 0.17.0
+
+Consolidated development release, **not complete SDL 3.6 parity**. See [SDL36_PARITY.md](SDL36_PARITY.md) for updated API coverage, new functionality and remaining SDL-specific gaps. Prior status sections below are historical. The new native X11 features and raw input have been tested under Xvfb; Windows, Cocoa, Wayland and mobile changes are unverified on their target SDKs.
+
+# Status 0.9.0
+
+| Feature | Implementation | Verification |
+|---|---|---|
+| HID descriptor layout/bit codec | Portable C++, signed and nonaligned 1–32-bit scalar fields, input/output/feature, range usages, report IDs | Synthetic tests and sanitizers passed |
+| HID decoder for Win32 | HidP preparsed controls and cached scratch, data indices | Source only, no Windows SDK/compiler |
+| Force feedback | Linux evdev effects, gain, autocenter, explicit lifetime | Build/error paths; no physical force-feedback device |
+| Monitor brightness/contrast | Win32 native DDC/CI, physical monitor selection | Source only; no physical monitor test |
+| Hotplug watch | Linux inotify device-node notifications, caller-owned wait | Open/nonblocking wait/close tested; no real plug/unplug |
+| X11 mouse passthrough | SHAPE 1.1 direct XCB protocol, restore default shape | Enable/disable request passed on Xvfb; compositor/WM decorations not tested |
+| Example | Existing unified example with F15–F19 feature inspection | Compiled on Linux |
+
+No new third-party dependencies. Win32 uses the native dxva2 system library. Existing native backend/SDK dependencies remain. `Platform::update()` and common input hot paths unchanged. New modules are independent and explicitly invoked. HID parser does not expose all collection/unit information or alternate usage sets; scalar codec handles up to 32 bits per field. Win32 HidP decoder does not handle value arrays. Linux device watcher is separate from the platform wait mechanism, and physical device presence/identity still requires enumeration. No model-name or button-model database added. New hardware effects and monitor controls must be tested on real hardware. Windows, Wayland, Cocoa, iOS and Android remain unverified, and full SDL3 parity is still missing (including GameInput, buffered Raw Input, full IME, advanced VRR, tray, arbitrary clipboard/drag-and-drop formats, mobile integration and full mapping coverage). Existing capabilities from 0.8.1 retained.
+
 # Status 0.8.1
 
 Extended semantic buttons and optional raw-state tracking. The standard fast keyboard state has 284 code slots, no imposed 512-code limit on raw events; the separate sparse tracker accepts arbitrary uint32_t button IDs with growth. `MouseButton` has named indices 0..31, `PadButton` has 30 semantic flags (two reserved XInput mask bits); these are fast caches, not a limit on raw reports. XCB and Cocoa preserve native button IDs; Wayland no longer drops unrecognized mouse buttons in its listener. Key translation is expanded for evdev/Win32; many named HID usages do not have a native mapping on every backend. Linux gamepad mapping adds C/Z, guide and digital trigger buttons. Windows XInput still exposes only its standard controls. `Gamepads::raw_buttons` queries Linux evdev capabilities/state and XInput standard flags; Apple and provider raw queries are unsupported. Joystick raw buttons remain Linux-only. No complete GameInput or arbitrary HID report decoding, controller mapping database, full mobile input or SDL3 feature parity. Device names remain sourced from native APIs. All native implementations except XCB are unverified on target OSes; Linux physical device tests were unavailable. Recompile API consumers after layout changes. Prior display/graphics capabilities retained.
