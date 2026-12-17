@@ -1,5 +1,5 @@
-#include <tpl/opengl.hpp>
-namespace tpl::gl {
+#include <uwf/opengl.hpp>
+namespace uwf::gl {
 Status Context::create(NativeHandle,Config) noexcept{return {Error::unsupported};}
 Status Context::destroy() noexcept{return {Error::not_initialized};}
 Status Context::make_current() noexcept{return {Error::not_initialized};}

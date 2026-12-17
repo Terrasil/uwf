@@ -1,32 +1,32 @@
 #include "native.hpp"
-#if defined(TPL_NATIVE_ANDROID)
+#if defined(UWF_NATIVE_ANDROID)
 #include <android/native_window.h>
-#elif defined(TPL_NATIVE_UIKIT)
-extern "C" void tpl_retain_layer(void*) noexcept;
-extern "C" void tpl_release_layer(void*) noexcept;
-extern "C" bool tpl_ui_main_thread() noexcept;
+#elif defined(UWF_NATIVE_UIKIT)
+extern "C" void uwf_retain_layer(void*) noexcept;
+extern "C" void uwf_release_layer(void*) noexcept;
+extern "C" bool uwf_ui_main_thread() noexcept;
 #endif
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 void retain(void* h) noexcept {
-#if defined(TPL_NATIVE_ANDROID)
+#if defined(UWF_NATIVE_ANDROID)
  ANativeWindow_acquire(static_cast<ANativeWindow*>(h));
 #else
- tpl_retain_layer(h);
+ uwf_retain_layer(h);
 #endif
 }
 void release(void* h) noexcept {
  if(!h)return;
-#if defined(TPL_NATIVE_ANDROID)
+#if defined(UWF_NATIVE_ANDROID)
  ANativeWindow_release(static_cast<ANativeWindow*>(h));
 #else
- tpl_release_layer(h);
+ uwf_release_layer(h);
 #endif
 }
 }
 Status NativeOps::init(Platform& p) noexcept {
-#if defined(TPL_NATIVE_UIKIT)
- if(!tpl_ui_main_thread())return {Error::wrong_thread};
+#if defined(UWF_NATIVE_UIKIT)
+ if(!uwf_ui_main_thread())return {Error::wrong_thread};
 #endif
  if(config(p).raw_mouse)return {Error::unsupported};return {};
 }

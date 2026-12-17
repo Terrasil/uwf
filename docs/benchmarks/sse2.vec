@@ -1,0 +1,26 @@
+/usr/include/c++/14/bits/move.h:235:11: optimized: basic block part vectorized using 16 byte vectors
+/usr/include/c++/14/bits/move.h:235:11: optimized: basic block part vectorized using 16 byte vectors
+/usr/include/c++/14/bits/move.h:235:11: optimized: basic block part vectorized using 16 byte vectors
+/usr/include/c++/14/bits/move.h:235:11: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/benchmarks/kernels.cpp:17:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/benchmarks/kernels.cpp:17:26: optimized:  loop versioned for vectorization because of possible aliasing
+src/uwf/benchmarks/kernels.cpp:20:90: optimized: loop vectorized using 16 byte vectors
+src/uwf/benchmarks/kernels.cpp:21:94: optimized: loop vectorized using 16 byte vectors
+/usr/include/c++/14/bits/stl_vector.h:99:4: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/benchmarks/kernels.cpp:50:18: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/src/pixels.cpp:12:46: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/pixels.cpp:5:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/include/uwf/platform.hpp:134:17: optimized: loop vectorized using 16 byte vectors
+src/uwf/include/uwf/platform.hpp:134:17: optimized: loop vectorized using 16 byte vectors
+src/uwf/include/uwf/platform.hpp:129:5: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/include/uwf/platform.hpp:129:5: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:37:105: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/include/uwf/platform.hpp:137:180: optimized: basic block part vectorized using 8 byte vectors
+src/uwf/src/hid_report.cpp:7:12: optimized: basic block part vectorized using 8 byte vectors
+src/uwf/src/hid_report.cpp:7:12: optimized: basic block part vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors
+src/uwf/src/hid_report.cpp:50:26: optimized: loop vectorized using 16 byte vectors

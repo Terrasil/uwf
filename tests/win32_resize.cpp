@@ -2,13 +2,13 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <cstdio>
 #include <cstdlib>
 
 #define CHECK(x) do { if(!(x)) { std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); std::abort(); } } while(false)
 
-static bool equal(tpl::Rect a,tpl::Rect b) noexcept {
+static bool equal(uwf::Rect a,uwf::Rect b) noexcept {
     return a.x==b.x&&a.y==b.y&&a.width==b.width&&a.height==b.height;
 }
 static void check_style(HWND h,bool bordered,bool resizable) {
@@ -18,9 +18,9 @@ static void check_style(HWND h,bool bordered,bool resizable) {
     CHECK((static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE))&mask)==expected);
 }
 int main() {
-    using namespace tpl;
+    using namespace uwf;
     Platform p;CHECK(p.init());
-    auto w=p.create({.title="tpl native style regression",.width=640,.height=480});CHECK(w);
+    auto w=p.create({.title="uwf native style regression",.width=640,.height=480});CHECK(w);
     CHECK(p.window_action(*w,WindowAction::move,100,100));CHECK(p.update());
     auto n=p.native_handle(*w);CHECK(n);auto h=reinterpret_cast<HWND>(n->window);
     auto original=p.metrics(*w);CHECK(original);check_style(h,true,true);
@@ -61,7 +61,7 @@ int main() {
         auto current=p.metrics(*w);CHECK(current);
     }
     CHECK(p.destroy(*w));
-    auto fixed=p.create({.title="tpl native fixed window",.width=640,.height=480,.resizable=false});CHECK(fixed);
+    auto fixed=p.create({.title="uwf native fixed window",.width=640,.height=480,.resizable=false});CHECK(fixed);
     n=p.native_handle(*fixed);CHECK(n);h=reinterpret_cast<HWND>(n->window);check_style(h,true,false);
     CHECK(p.window_action(*fixed,WindowAction::resizable,1));check_style(h,true,true);
     CHECK(p.shutdown());std::puts("Win32 native style regression passed");

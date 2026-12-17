@@ -1,10 +1,10 @@
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <chrono>
 #include <algorithm>
 #include <array>
 #include <iostream>
 #include <atomic>
-using namespace tpl;
+using namespace uwf;
 int main(){
  Platform p; if(!p.init({.backend=Backend::headless,.event_mode=EventMode::state}))return 1;
  auto w=p.create(); if(!w)return 1;

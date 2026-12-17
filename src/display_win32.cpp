@@ -6,7 +6,7 @@
 #include <memory>
 #include <cmath>
 #include <cwchar>
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 struct Release {template<class T> void operator()(T* p)const noexcept {if(p)p->Release();}};
 template<class T>using Com=std::unique_ptr<T,Release>;

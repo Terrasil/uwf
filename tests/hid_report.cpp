@@ -1,8 +1,8 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdlib>
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-using namespace tpl;
+using namespace uwf;
 int main(){
     // Numbered mouse report, 3 buttons + padding + two signed 12-bit axes.
     constexpr std::uint8_t raw[]={0x05,1,0x09,2,0xa1,1,0x85,7,0x05,9,0x19,1,0x29,3,0x15,0,0x25,1,0x75,1,0x95,3,0x81,2,0x75,5,0x95,1,0x81,3,0x05,1,0x09,0x30,0x09,0x31,0x16,0,0xf8,0x26,0xff,7,0x75,12,0x95,2,0x81,6,0xc0};
@@ -30,6 +30,14 @@ int main(){
     unsigned n=0;CHECK(parse_hid_report(std::as_bytes(std::span(ids)),[](void* p,const HidField& f,std::span<const HidUsageRange>)noexcept{auto& n=*static_cast<unsigned*>(p);if(n==0)CHECK(f.report_id==1&&f.bit_offset==0);if(n==1)CHECK(f.report_id==2&&f.bit_size==16&&f.bit_offset==0);if(n==2)CHECK(f.report_id==1&&f.kind==HidReportKind::output&&f.bit_offset==0);if(n==3)CHECK(f.report_id==1&&f.kind==HidReportKind::input&&f.bit_offset==8);++n;return true;},&n));CHECK(n==4);
     // Exercise every bit alignment/width on a fixed-size report.
     for(unsigned bit=0;bit<8;++bit)for(unsigned width=1;width<=32;++width){HidField f{HidReportKind::output,0,bit,width,1,2,0,(std::int64_t(1)<<width)-1};std::array<std::byte,8> b{};auto v=f.logical_max/3;CHECK(hid_write_value(b,f,0,v));CHECK(hid_read_value(b,f,0)==v);}
+    // Batch result must match scalar decode for every width, offset and signedness.
+    std::array<std::byte,140> batch{};std::array<std::int64_t,33> values{};
+    unsigned rng=123;for(auto& b:batch){rng=rng*1664525u+1013904223u;b=std::byte(rng>>24);}batch[0]=std::byte{19};
+    for(unsigned bit=0;bit<8;++bit)for(unsigned width=1;width<=32;++width)for(bool sign:{false,true}){
+        HidField f{HidReportKind::input,19,bit,width,33,2,sign?-1:0,INT64_MAX};
+        CHECK(hid_read_values(batch,f,values)==33);for(unsigned i=0;i<33;++i)CHECK(hid_read_value(batch,f,i)==values[i]);
+        CHECK(!hid_read_values(batch,f,std::span{values}.first(32)));CHECK(!hid_read_values(std::span{batch}.first(1),f,values));
+    }
     HidDevice device;HidDecoder decoder;CHECK(!decoder.init(device));CHECK(!decoder.initialized());CHECK(decoder.capacity()==0);CHECK(!decoder.decode({},{}));CHECK(!decoder.shutdown());
     std::puts("HID parser/codec PASS");
 }

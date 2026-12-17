@@ -1,11 +1,11 @@
-#include <tpl/platform.hpp>
-#include <tpl/input_mapping.hpp>
-#include <tpl/cursor_animation.hpp>
+#include <uwf/platform.hpp>
+#include <uwf/input_mapping.hpp>
+#include <uwf/cursor_animation.hpp>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": "<<#x<<'\n';std::abort();}}while(0)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
 static constexpr CursorFrame frames[]={{10,0,0,0},{20,1,1,0},{30,2,2,0}};
 constexpr auto anim=CursorAnimation::create(frames);static_assert(anim.has_value());static_assert(anim->frame_at(10)==1&&anim->frame_at(60)==0&&anim->frame_at(60,false)==2);
 using Map=ActionMap<Binding{1,20},Binding{2,22,10}>;Input input{};input.keys[0]=(1ull<<20)|(1ull<<22);CHECK(Map::active<1>(input));CHECK(!Map::active<2>(input));input.keys[0]|=1ull<<10;CHECK(Map::active<2>(input));

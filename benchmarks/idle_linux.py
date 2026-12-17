@@ -1,4 +1,4 @@
-"""Run under an isolated Xvfb display: xvfb-run -a python3 benchmarks/idle_linux.py old/tpl_minimal_example new/tpl_minimal_example
+"""Run under an isolated Xvfb display: xvfb-run -a python3 benchmarks/idle_linux.py old/uwf_minimal_example new/uwf_minimal_example
 Linux only. No rendering/gamepads. Reports process CPU and context switches, not system-wide CPU.
 """
 import os, subprocess, sys, time

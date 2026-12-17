@@ -1,4 +1,4 @@
-#include <tpl/gamepad.hpp>
+#include <uwf/gamepad.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -6,6 +6,7 @@
 #include <xinput.h>
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <linux/input.h>
+#include "evdev_pad.hpp"
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -14,39 +15,60 @@
 #include <cstring>
 #include <cstdio>
 #elif defined(__APPLE__)
-extern "C" std::uint32_t tpl_apple_pad_count() noexcept;
-extern "C" tpl::Result<tpl::GamepadState> tpl_apple_pad_read(std::uint32_t) noexcept;
+extern "C" std::uint32_t uwf_apple_pad_count() noexcept;
+extern "C" uwf::Result<uwf::GamepadState> uwf_apple_pad_read(std::uint32_t) noexcept;
 #endif
-namespace tpl {
+namespace uwf {
 #if defined(__linux__) && !defined(__ANDROID__)
 namespace {
-struct Pad {int fd=-1, effect=-1; char name[256]{}; bool writable{};GamepadState state{};};
+struct Pad {int fd=-1, effect=-1; char name[256]{}; bool writable{};detail::EvdevPadState decoder{};};
 struct Pads {detail::Buffer<Pad,4> slots;};
 template<std::size_t N> bool bit(const std::array<unsigned long,N>& a,unsigned k){constexpr unsigned bits=sizeof(unsigned long)*8;return k/bits<N&&(a[k/bits]&(1ul<<(k%bits)));}
 constexpr unsigned key_words=(KEY_MAX+1+sizeof(unsigned long)*8-1)/(sizeof(unsigned long)*8);
 using Keys=std::array<unsigned long,key_words>;
-struct Axis {int min{},max{},value{};bool valid{};};
-Axis axis(int fd,unsigned code){input_absinfo info{};if(ioctl(fd,EVIOCGABS(code),&info)<0||info.maximum<=info.minimum)return {};return {info.minimum,info.maximum,info.value,true};}
-std::int16_t signed_axis(Axis a,bool invert=false){if(!a.valid)return 0;auto v=std::clamp<std::int64_t>(a.value,a.min,a.max);auto center=(std::int64_t(a.min)+a.max+1)/2;std::int64_t s=v>=center?(v-center)*32767/std::max<std::int64_t>(1,a.max-center):(v-center)*32768/std::max<std::int64_t>(1,center-a.min);if(invert)s=std::clamp<std::int64_t>(-s,-32768,32767);return static_cast<std::int16_t>(s);}
-std::uint8_t trigger(Axis a){if(!a.valid)return 0;return static_cast<std::uint8_t>((std::clamp<std::int64_t>(a.value,a.min,a.max)-a.min)*255/(std::int64_t(a.max)-a.min));}
-void close_pad(Pad& p){if(p.fd>=0){if(p.effect>=0)ioctl(p.fd,EVIOCRMFF,p.effect);::close(p.fd);}p.fd=-1;p.effect=-1;p.state={};}
-Result<GamepadState> sample(Pad& p){if(p.fd<0)return GamepadState{};
- // Consume pending evdev input before snapshotting. No axis ioctls for unchanged devices.
- input_event events[64];bool changed=!p.state.connected;
- for(unsigned batch=0;batch<8;++batch){auto bytes=::read(p.fd,events,sizeof events);if(bytes>0){changed=true; if(bytes<static_cast<ssize_t>(sizeof events))break;continue;}if(bytes==0){close_pad(p);return GamepadState{};}if(errno==EINTR)continue;if(errno==EAGAIN||errno==EWOULDBLOCK)break;if(errno==ENODEV||errno==EIO||errno==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,errno});}
- if(!changed)return p.state;
- Keys k{};if(ioctl(p.fd,EVIOCGKEY(sizeof(k)),k.data())<0){auto e=errno;if(e==ENODEV||e==EIO||e==ENXIO){close_pad(p);return GamepadState{};}return std::unexpected(Status{Error::native_failure,e});}
- // Query kernel state, including initial held inputs; avoid lost edges after evdev queue overflow.
- GamepadState s{};s.connected=true;auto add=[&](unsigned key,PadButton b){if(bit(k,key))s.buttons|=static_cast<std::uint32_t>(b);};
- add(BTN_SOUTH,PadButton::a);add(BTN_EAST,PadButton::b);add(BTN_WEST,PadButton::x);add(BTN_NORTH,PadButton::y);add(BTN_TL,PadButton::left_shoulder);add(BTN_TR,PadButton::right_shoulder);add(BTN_SELECT,PadButton::back);add(BTN_START,PadButton::start);add(BTN_THUMBL,PadButton::left_stick);add(BTN_THUMBR,PadButton::right_stick);add(BTN_C,PadButton::c);add(BTN_Z,PadButton::z);add(BTN_MODE,PadButton::guide);add(BTN_TL2,PadButton::left_trigger_button);add(BTN_TR2,PadButton::right_trigger_button);add(BTN_DPAD_UP,PadButton::up);add(BTN_DPAD_DOWN,PadButton::down);add(BTN_DPAD_LEFT,PadButton::left);add(BTN_DPAD_RIGHT,PadButton::right);
- auto hx=axis(p.fd,ABS_HAT0X),hy=axis(p.fd,ABS_HAT0Y);if(hx.valid&&hx.value<0)s.buttons|=4;if(hx.valid&&hx.value>0)s.buttons|=8;if(hy.valid&&hy.value<0)s.buttons|=1;if(hy.valid&&hy.value>0)s.buttons|=2;
- s.lx=signed_axis(axis(p.fd,ABS_X));s.ly=signed_axis(axis(p.fd,ABS_Y),true);s.rx=signed_axis(axis(p.fd,ABS_RX));s.ry=signed_axis(axis(p.fd,ABS_RY),true);s.lt=trigger(axis(p.fd,ABS_Z));s.rt=trigger(axis(p.fd,ABS_RZ));if(bit(k,BTN_TL2))s.lt=255;if(bit(k,BTN_TR2))s.rt=255;
- s.packet=p.state.packet+(!p.state.connected||s.buttons!=p.state.buttons||s.lx!=p.state.lx||s.ly!=p.state.ly||s.rx!=p.state.rx||s.ry!=p.state.ry||s.lt!=p.state.lt||s.rt!=p.state.rt);p.state=s;
- return s;
+constexpr unsigned abs_words=(ABS_MAX+1+sizeof(unsigned long)*8-1)/(sizeof(unsigned long)*8);
+using Axes=std::array<unsigned long,abs_words>;
+bool disconnected(int error) noexcept{return error==ENODEV||error==EIO||error==ENXIO;}
+void close_pad(Pad& p){if(p.fd>=0){if(p.effect>=0)ioctl(p.fd,EVIOCRMFF,p.effect);::close(p.fd);}p.fd=-1;p.effect=-1;p.decoder={};}
+Status resynchronize(Pad& p) noexcept {
+    Keys k{};Axes caps{};
+    if(ioctl(p.fd,EVIOCGKEY(sizeof(k)),k.data())<0||ioctl(p.fd,EVIOCGBIT(EV_ABS,sizeof(caps)),caps.data())<0)return {Error::native_failure,errno};
+    std::array<detail::EvdevAxis,8> axes{};
+    for(std::size_t i=0;i<axes.size();++i){auto code=detail::evdev_axes[i];if(!bit(caps,code))continue;input_absinfo a{};
+        if(ioctl(p.fd,EVIOCGABS(code),&a)<0)return {Error::native_failure,errno};
+        axes[i]={a.minimum,a.maximum,a.value,a.maximum>a.minimum};
+    }
+    std::uint32_t digital=0;for(unsigned i=BTN_MISC;i<=KEY_MAX;++i)if(bit(k,i))digital|=detail::evdev_button(i);
+    p.decoder.snapshot(axes,digital);return {};
+}
+Result<GamepadState> sample(Pad& p){
+    if(p.fd<0)return GamepadState{};
+    input_event events[64];bool drained=false;
+    for(unsigned batch=0;batch<8;++batch){
+        auto bytes=::read(p.fd,events,sizeof events);
+        if(bytes>0){
+            if(bytes%sizeof(input_event))return std::unexpected(Status{Error::native_failure});
+            auto n=static_cast<std::size_t>(bytes)/sizeof(input_event);
+            for(std::size_t i=0;i<n;++i)p.decoder.event(events[i].type,events[i].code,events[i].value);
+            // A recovery requires reaching EAGAIN before querying kernel state.
+            if(bytes<static_cast<ssize_t>(sizeof events)&&!p.decoder.recovery_needed())break;
+            continue;
+        }
+        if(bytes==0){close_pad(p);return GamepadState{};}
+        auto error=errno;if(error==EINTR)continue;
+        if(error==EAGAIN||error==EWOULDBLOCK){drained=true;break;}
+        if(disconnected(error)){close_pad(p);return GamepadState{};}
+        return std::unexpected(Status{Error::native_failure,error});
+    }
+    if(p.decoder.recovery_needed()){
+        if(!drained||!p.decoder.can_resynchronize())return std::unexpected(Status{Error::not_ready});
+        if(auto s=resynchronize(p);!s){if(disconnected(static_cast<int>(s.native))){close_pad(p);return GamepadState{};}return std::unexpected(s);}
+    }
+    return p.decoder.state();
 }
 }
 #endif
-Status Gamepads::init_provider(void* ctx,std::uint32_t(*count_fn)(void*) noexcept,Result<GamepadState>(*read_fn)(void*,std::uint32_t) noexcept,Status(*rumble_fn)(void*,std::uint32_t,std::uint16_t,std::uint16_t) noexcept) noexcept {if(initialized_)return {Error::already_initialized};if(!count_fn||!read_fn)return {Error::invalid_argument};provider_={ctx,count_fn,read_fn,rumble_fn};initialized_=true;return {};}
+Status Gamepads::init_provider(void* ctx,std::uint32_t(*count_fn)(void*) noexcept,Result<GamepadState>(*read_fn)(void*,std::uint32_t) noexcept,Status(*rumble_fn)(void*,std::uint32_t,std::uint16_t,std::uint16_t) noexcept,Result<std::size_t>(*raw_fn)(void*,std::uint32_t,std::span<NativeButton>) noexcept) noexcept {if(initialized_)return {Error::already_initialized};if(!count_fn||!read_fn)return {Error::invalid_argument};provider_={ctx,count_fn,read_fn,rumble_fn,raw_fn};initialized_=true;return {};}
 Status Gamepads::init() noexcept {if(initialized_)return {Error::already_initialized};
 #if defined(_WIN32)||defined(__APPLE__)
  initialized_=true;return {};
@@ -79,7 +101,7 @@ std::uint32_t Gamepads::count() const noexcept {if(!initialized_)return 0;if(pro
 #elif defined(__linux__) && !defined(__ANDROID__)
  return static_cast<std::uint32_t>(static_cast<Pads*>(native_)->slots.size());
 #elif defined(__APPLE__)
- return tpl_apple_pad_count();
+ return uwf_apple_pad_count();
 #else
  return 0;
 #endif
@@ -90,13 +112,13 @@ Result<GamepadState> Gamepads::read(std::uint32_t index) const noexcept {if(!ini
 #elif defined(__linux__) && !defined(__ANDROID__)
  return sample(static_cast<Pads*>(native_)->slots[index]);
 #elif defined(__APPLE__)
- return tpl_apple_pad_read(index);
+ return uwf_apple_pad_read(index);
 #else
  return std::unexpected(Status{Error::unsupported});
 #endif
 }
 Result<std::size_t> Gamepads::raw_buttons(std::uint32_t index,std::span<NativeButton> out) const noexcept {
- if(!initialized_)return std::unexpected(Status{Error::not_initialized});if(index>=count())return std::unexpected(Status{Error::invalid_argument});if(provider_.count)return std::unexpected(Status{Error::unsupported});
+ if(!initialized_)return std::unexpected(Status{Error::not_initialized});if(index>=count())return std::unexpected(Status{Error::invalid_argument});if(provider_.count)return provider_.raw_buttons?provider_.raw_buttons(provider_.context,index,out):Result<std::size_t>{std::unexpected(Status{Error::unsupported})};
 #if defined(__linux__) && !defined(__ANDROID__)
  auto& p=static_cast<Pads*>(native_)->slots[index];if(p.fd<0)return std::unexpected(Status{Error::not_ready});Keys caps{},held{};if(ioctl(p.fd,EVIOCGBIT(EV_KEY,sizeof(caps)),caps.data())<0)return std::unexpected(Status{Error::native_failure,errno});std::size_t n=0;for(unsigned k=0;k<=KEY_MAX;++k)n+=bit(caps,k);if(out.empty())return n;if(out.size()<n)return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(n)});if(ioctl(p.fd,EVIOCGKEY(sizeof(held)),held.data())<0)return std::unexpected(Status{Error::native_failure,errno});n=0;for(unsigned k=0;k<=KEY_MAX;++k)if(bit(caps,k))out[n++]={k,bit(held,k)};return n;
 #elif defined(_WIN32)

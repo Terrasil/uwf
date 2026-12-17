@@ -1,8 +1,8 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdlib>
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
  static_assert(key_from_evdev(164)==Key::media_play_pause);
  static_assert(key_from_win32(0x122)==Key::media_play_pause);
  static_assert(key_from_evdev(122)==Key::language1);
@@ -33,7 +33,7 @@ int main(){using namespace tpl;
  auto v=p.state_view(*w);CHECK(v);CHECK((*v)->input.key(Key::media_play_pause));CHECK((*v)->input.button(MouseButton::button32));CHECK(!(*v)->input.button(90001));
  CHECK(p.update());CHECK(p.inject({EventType::key_up,*w,0,0,0,0,0xF123}));CHECK(p.inject({EventType::mouse_up,*w,0,0,0,90001}));for(auto e:p.events())CHECK(held.apply(*w,e));CHECK(!held.down({ButtonDomain::native_key,0xF123}));CHECK(!held.down({ButtonDomain::mouse,90001}));CHECK(held.down(MouseButton::button32));
  CHECK(p.update());CHECK(p.inject({EventType::focus_lost,*w}));for(auto e:p.events())CHECK(held.apply(*w,e));CHECK(held.held().empty());CHECK(p.shutdown());
-#if TPL_GAMEPAD
+#if UWF_GAMEPAD
  constexpr GamepadState pad{true,static_cast<std::uint32_t>(PadButton::paddle_right2)|static_cast<std::uint32_t>(PadButton::guide)};
  static_assert(pad.down(PadButton::paddle_right2)&&pad.down(PadButton::guide)&&!pad.down(PadButton::a));
  Gamepads g;CHECK(!g.raw_buttons(0));

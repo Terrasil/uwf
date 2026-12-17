@@ -1,12 +1,12 @@
 #include "native.hpp"
 #include <cmath>
-namespace tpl {
+namespace uwf {
 std::optional<DisplayCapabilities> parse_edid(std::span<const std::uint8_t> b) noexcept {
     constexpr std::array<std::uint8_t,8> header{0,255,255,255,255,255,255,0};
     if(b.size()<128||!std::equal(header.begin(),header.end(),b.begin())||b[18]!=1)return {};
     const auto blocks=std::size_t(b[126])+1;
     if(b.size()<blocks*128)return {};
-    for(std::size_t n=0;n<blocks;++n){unsigned sum=0;for(auto v:b.subspan(n*128,128))sum+=v;if(sum&255)return {};}
+    for(std::size_t n=0;n<blocks;++n){std::uint8_t sum=0;for(auto v:b.subspan(n*128,128))sum=static_cast<std::uint8_t>(sum+v);if(sum)return {};}
     DisplayCapabilities d{};
     if(b[21]&&b[22]){d.physical_width_mm=unsigned(b[21])*10;d.physical_height_mm=unsigned(b[22])*10;}
     if(b[19]>=4&&(b[20]&128)){auto depth=(b[20]>>4)&7;if(depth>=1&&depth<=6)d.bits_per_component=4+2*depth;}

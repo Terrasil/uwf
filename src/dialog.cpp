@@ -1,15 +1,15 @@
-#include <tpl/dialog.hpp>
+#include <uwf/dialog.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <shobjidl.h>
 #include <memory>
-#elif defined(TPL_NATIVE_COCOA)
+#elif defined(UWF_NATIVE_COCOA)
 // Defined by dialog_cocoa.mm.
 #endif
-#if !defined(TPL_NATIVE_COCOA)
-namespace tpl::dialog {
+#if !defined(UWF_NATIVE_COCOA)
+namespace uwf::dialog {
 #if defined(_WIN32)
 namespace {
 struct Wide{wchar_t local[256]{};std::unique_ptr<wchar_t[]> extra;wchar_t* p=local;Status set(std::string_view s)noexcept{if(s.empty())return {};if(s.size()>INT_MAX||s.find('\0')!=std::string_view::npos)return {Error::invalid_argument};int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),nullptr,0);if(!n)return {Error::native_failure,GetLastError()};if(n>=256){extra.reset(new(std::nothrow) wchar_t[std::size_t(n)+1]);if(!extra)return {Error::out_of_memory};p=extra.get();}if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),p,n))return {Error::native_failure,GetLastError()};p[n]=0;return {};}};

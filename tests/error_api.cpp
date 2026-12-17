@@ -1,4 +1,4 @@
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -6,7 +6,7 @@
 
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL " << __LINE__ << ": " << #x << '\n'; std::abort(); } } while (0)
 
-using namespace tpl;
+using namespace uwf;
 
 struct ErrorCapture {
     Platform* platform{};

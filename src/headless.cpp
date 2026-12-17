@@ -1,5 +1,5 @@
 #include "native.hpp"
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::init(Platform&) noexcept{return {Error::unsupported};}
 void NativeOps::shutdown(Platform&) noexcept{}
 Result<std::uintptr_t> NativeOps::create(Platform&,Window,const WindowDesc&) noexcept{return std::unexpected(Status{Error::unsupported});}

@@ -1,4 +1,4 @@
-#include <tpl/dx12.hpp>
+#include <uwf/dx12.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -6,7 +6,7 @@
 #include <dxgi1_5.h>
 #include <d3d12.h>
 #endif
-namespace tpl::dx12 {
+namespace uwf::dx12 {
 Result<IDXGISwapChain1*> create_swapchain(NativeHandle h,IDXGIFactory2* f,ID3D12CommandQueue* q,const DXGI_SWAP_CHAIN_DESC1& d) noexcept {
 #if defined(_WIN32)
     if(h.backend!=Backend::win32)return std::unexpected(Status{Error::unsupported});

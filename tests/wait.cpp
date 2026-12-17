@@ -1,10 +1,10 @@
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <chrono>
 #include <thread>
 #include <cstdlib>
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-int main(){using namespace tpl;using namespace std::chrono;
+int main(){using namespace uwf;using namespace std::chrono;
  Platform p;CHECK(p.init({.backend=Backend::headless}));auto w=p.create();CHECK(w);
  if constexpr(threading_enabled){
    // Pending before wait, and pending while the native wait is armed.

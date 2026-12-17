@@ -1,0 +1,2 @@
+Input 96 WindowState 144 Record 312 Platform 19032 PreparedGamepadMapping 608 VirtualJoystick 600
+Input 96 WindowState 144 Record 312 Platform 19032 PreparedGamepadMapping 632 VirtualJoystick 736

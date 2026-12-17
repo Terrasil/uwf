@@ -10,7 +10,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #endif
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::wake_init(Platform& p) noexcept {
 #if defined(_WIN32)
     auto h=CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -37,7 +37,7 @@ Status NativeOps::wake_signal(Platform& p) noexcept {
 #else
     char c=1;ssize_t n;do{n=write(static_cast<int>(p.wake_write_),&c,1);}while(n<0&&errno==EINTR);
     if(n<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK)return {Error::native_failure,errno};
-#if defined(TPL_NATIVE_COCOA)
+#if defined(UWF_NATIVE_COCOA)
     if(p.backend_==Backend::cocoa)wake_cocoa();
 #endif
     return {};

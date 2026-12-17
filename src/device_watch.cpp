@@ -1,4 +1,4 @@
-#include <tpl/device_watch.hpp>
+#include <uwf/device_watch.hpp>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <sys/inotify.h>
 #include <poll.h>
@@ -7,10 +7,10 @@
 #include <cstring>
 namespace {
 constexpr std::uint32_t mask=IN_CREATE|IN_DELETE|IN_MOVED_FROM|IN_MOVED_TO|IN_ATTRIB|IN_DELETE_SELF|IN_MOVE_SELF;
-tpl::Status last() noexcept{return {tpl::Error::native_failure,errno};}
+uwf::Status last() noexcept{return {uwf::Error::native_failure,errno};}
 }
 #endif
-namespace tpl {
+namespace uwf {
 Status DeviceWatch::open() noexcept {if(is_open())return {Error::already_initialized};
 #if defined(__linux__) && !defined(__ANDROID__)
     int fd=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);if(fd<0)return last();

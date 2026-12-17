@@ -1,9 +1,9 @@
-#include <tpl/opengl.hpp>
+#include <uwf/opengl.hpp>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <GL/gl.h>
-namespace tpl::gl {
+namespace uwf::gl {
 namespace {
 using CreateAttrib=HGLRC(WINAPI*)(HDC,HGLRC,const int*);
 using Interval=BOOL(WINAPI*)(int);

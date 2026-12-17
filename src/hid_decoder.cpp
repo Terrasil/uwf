@@ -1,4 +1,4 @@
-#include <tpl/hid.hpp>
+#include <uwf/hid.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -7,7 +7,7 @@
 #include <hidpi.h>
 #include <memory>
 namespace {
-using namespace tpl;
+using namespace uwf;
 struct Decoder {
     PHIDP_PREPARSED_DATA pp{};HIDP_REPORT_TYPE type{};HIDP_CAPS caps{};ULONG max{};std::size_t bytes{};
     std::unique_ptr<HIDP_DATA[]> scratch;std::unique_ptr<std::uint8_t[]> button_indices;std::size_t indices{};detail::Buffer<HidControlRange,16> fields;
@@ -23,7 +23,7 @@ template<class Cap> HidControlRange field(const Cap& c,bool button) noexcept {
 }
 }
 #endif
-namespace tpl {
+namespace uwf {
 Status HidDecoder::init(const HidDevice& dev,HidReportKind kind) noexcept {
     if(initialized())return {Error::already_initialized};if(!dev.is_open())return {Error::not_initialized};if(kind>HidReportKind::feature)return {Error::invalid_argument};
 #if defined(_WIN32)

@@ -1,4 +1,4 @@
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <xcb/xcb.h>
 #if __has_include(<X11/extensions/randrproto.h>)
 #include <xcb/xcbext.h>
@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <memory>
 #endif
-namespace tpl::detail {
+namespace uwf::detail {
 #if __has_include(<X11/extensions/randrproto.h>)
 namespace {
 xcb_extension_t extension{"RANDR",0};

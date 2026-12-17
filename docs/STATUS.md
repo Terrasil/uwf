@@ -1,6 +1,34 @@
+# Status 0.20.0 (UWF)
+
+| Feature | Availability |
+|---|---|
+| Event-driven semantic gamepad cache | Linux evdev; synthetic decoder verified, physical device unverified |
+| Ball, touchpad, sensor and power API | Application-owned virtual joysticks only |
+| Virtual gamepad provider | Portable, explicit adapter, not OS-wide virtual hardware |
+| Native device discovery, windows, monitors and graphics | Existing backend coverage retained |
+
+No automatic native accelerometer, gyroscope, touchpad or battery driver was
+added. The Linux cache uses standard kernel semantic controls, not a model
+database; arbitrary controls remain available through raw joystick/HID APIs.
+
+# Status 0.19.0 (UWF)
+
+Public API, build and ABI use the UWF namespace and naming. Existing backends and optional modules retained. New portable features and optimizations are described in README and PERFORMANCE. Native Win32 roles/modal lifecycle and cross-desktop clipboard inventory are source implementations, not verified native functionality in this environment. No claim of complete SDL 3.6 parity. No new required runtime dependencies or background threads.
+
+| New feature | Scope |
+|---|---|
+| Role windows / modality | Win32 source; tests/win32_roles.cpp for a real desktop |
+| Per-window text delivery | Common state and Win32/Cocoa gates; headless test |
+| Clipboard inventory | Win32/XCB/Cocoa source; independent-client XCB regression test added |
+| Virtual device registry | Application-local, generation checks, dynamic registration, mapped reads |
+| Output callbacks / hats / names | Virtual device; Linux evdev standard hats and names source built |
+| Bulk HID, pixel conversion, EDID, buffer and mapping improvements | Tests and benchmark evidence in PERFORMANCE |
+
+Historical records follow.
+
 # Status 0.18.0
 
-Development release extending 0.17.0; **not full SDL 3.6 parity**. See [SDL36_PARITY.md](SDL36_PARITY.md) for updated gaps. No new external dependency. Linux/XCB and headless were built and tested; Windows, Cocoa, mobile and Wayland remain unverified.
+Development release extending 0.17.0; **not full SDL 3.6 parity**. No new external dependency. Linux/XCB and headless were built and tested; Windows, Cocoa, mobile and Wayland remain unverified.
 
 | Feature | Implementation | Verification |
 |---|---|---|
@@ -16,7 +44,7 @@ No new mandatory per-frame polling or worker thread. Virtual device reads are no
 
 # Status 0.17.0
 
-Consolidated development release, **not complete SDL 3.6 parity**. See [SDL36_PARITY.md](SDL36_PARITY.md) for updated API coverage, new functionality and remaining SDL-specific gaps. Prior status sections below are historical. The new native X11 features and raw input have been tested under Xvfb; Windows, Cocoa, Wayland and mobile changes are unverified on their target SDKs.
+Consolidated development release, **not complete SDL 3.6 parity**. Prior status sections below are historical. The new native X11 features and raw input have been tested under Xvfb; Windows, Cocoa, Wayland and mobile changes are unverified on their target SDKs.
 
 # Status 0.9.0
 

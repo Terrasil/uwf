@@ -18,7 +18,7 @@
 #include <X11/extensions/shapeproto.h>
 #include <sys/uio.h>
 #endif
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 struct Offer {xcb_atom_t target{};std::size_t offset{},size{};};
 struct Clipboard {xcb_window_t window{};xcb_atom_t selection{},targets{},property{},requested_target{},received_target{};Buffer<Offer,4> offers;Buffer<char,0> owned,received;bool owns{},pending{};Status result{Error::not_ready};};
@@ -45,7 +45,7 @@ Status mouse_passthrough(Xcb& d,xcb_window_t w,bool enabled) noexcept {
 #endif
 }
 xcb_atom_t atom(Xcb& d,const char* s){auto c=xcb_intern_atom(d.c,0,static_cast<uint16_t>(std::strlen(s)),s);auto* r=xcb_intern_atom_reply(d.c,c,nullptr);if(!r)return XCB_ATOM_NONE;auto a=r->atom;std::free(r);return a;}
-Status init_clipboard(Xcb& d){if(d.clipboard)return {};auto* c=new(std::nothrow) Clipboard;if(!c)return {Error::out_of_memory};c->selection=atom(d,"CLIPBOARD");c->targets=atom(d,"TARGETS");c->property=atom(d,"TPL_CLIPBOARD");if(!c->selection||!c->targets||!c->property){delete c;return {Error::native_failure};}c->window=xcb_generate_id(d.c);auto s=checked(d,xcb_create_window_checked(d.c,XCB_COPY_FROM_PARENT,c->window,d.screen->root,0,0,1,1,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,d.screen->root_visual,0,nullptr));if(!s){delete c;return s;}d.clipboard=c;return {};}
+Status init_clipboard(Xcb& d){if(d.clipboard)return {};auto* c=new(std::nothrow) Clipboard;if(!c)return {Error::out_of_memory};c->selection=atom(d,"CLIPBOARD");c->targets=atom(d,"TARGETS");c->property=atom(d,"UWF_CLIPBOARD");if(!c->selection||!c->targets||!c->property){delete c;return {Error::native_failure};}c->window=xcb_generate_id(d.c);auto s=checked(d,xcb_create_window_checked(d.c,XCB_COPY_FROM_PARENT,c->window,d.screen->root,0,0,1,1,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,d.screen->root_visual,0,nullptr));if(!s){delete c;return s;}d.clipboard=c;return {};}
 void selection_request(Xcb& d,const xcb_selection_request_event_t& e){
  auto* c=d.clipboard;if(!c||e.owner!=c->window)return;
  xcb_selection_notify_event_t reply{};reply.response_type=XCB_SELECTION_NOTIFY;reply.time=e.time;reply.requestor=e.requestor;reply.selection=e.selection;reply.target=e.target;
@@ -56,7 +56,7 @@ void selection_request(Xcb& d,const xcb_selection_request_event_t& e){
  }
  (void)checked(d,xcb_send_event_checked(d.c,0,e.requestor,0,reinterpret_cast<const char*>(&reply)));
 }
-void selection_notify(Xcb& d,const xcb_selection_notify_event_t& e){auto* c=d.clipboard;if(!c||!c->pending||e.requestor!=c->window||e.selection!=c->selection)return;if(e.target!=c->requested_target)return;c->pending=false;c->received.clear();c->received_target=0;if(e.property!=c->property){c->result={Error::unsupported};return;}auto cookie=xcb_get_property(d.c,1,c->window,c->property,XCB_GET_PROPERTY_TYPE_ANY,0,UINT32_MAX);auto* r=xcb_get_property_reply(d.c,cookie,nullptr);if(!r){c->result={Error::native_failure};return;}if(r->type!=c->requested_target||r->format!=8||r->bytes_after){c->result={Error::unsupported};(void)checked(d,xcb_delete_property_checked(d.c,c->window,c->property));}else {auto* bytes=static_cast<const char*>(xcb_get_property_value(r));auto size=static_cast<std::size_t>(xcb_get_property_value_length(r));c->result=c->received.assign({bytes,size})?Status{}:Status{Error::out_of_memory};if(c->result)c->received_target=c->requested_target;}std::free(r);}
+void selection_notify(Xcb& d,const xcb_selection_notify_event_t& e){auto* c=d.clipboard;if(!c||!c->pending||e.requestor!=c->window||e.selection!=c->selection)return;if(e.target!=c->requested_target)return;c->pending=false;c->received.clear();c->received_target=0;if(e.property!=c->property){c->result={Error::unsupported};return;}auto cookie=xcb_get_property(d.c,1,c->window,c->property,XCB_GET_PROPERTY_TYPE_ANY,0,UINT32_MAX);auto* r=xcb_get_property_reply(d.c,cookie,nullptr);if(!r){c->result={Error::native_failure};return;}if((c->requested_target==c->targets?(r->type!=XCB_ATOM_ATOM||r->format!=32):(r->type!=c->requested_target||r->format!=8))||r->bytes_after){c->result={Error::unsupported};(void)checked(d,xcb_delete_property_checked(d.c,c->window,c->property));}else {auto* bytes=static_cast<const char*>(xcb_get_property_value(r));auto size=static_cast<std::size_t>(xcb_get_property_value_length(r));c->result=c->received.assign({bytes,size})?Status{}:Status{Error::out_of_memory};if(c->result)c->received_target=c->requested_target;}std::free(r);}
 }
 namespace {
 void subscribe_display_changes(Xcb& d) noexcept {
@@ -123,7 +123,7 @@ if(send&&(v.window=lookup(p,w)))event(p,v);std::free(e);}
 if(auto err=xcb_connection_has_error(d.c))return {Error::native_failure,err};return {};}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::wait(Platform& p,std::uint32_t ms) noexcept {auto& d=x(p);if(d.queued)return {};d.queued=xcb_poll_for_queued_event(d.c);if(d.queued)return {};if(xcb_flush(d.c)<=0&&xcb_connection_has_error(d.c))return {Error::native_failure,xcb_connection_has_error(d.c)};return wait_fd(p,xcb_get_file_descriptor(d.c),POLLIN,ms);}
 Status NativeOps::action(Platform& p,std::uintptr_t w,WindowAction a,std::int32_t v,std::int32_t b) noexcept {auto& d=x(p);auto id=static_cast<xcb_window_t>(w);
  auto state=[&](const char* first,const char* second,int mode){auto prop=atom(d,"_NET_WM_STATE"),one=atom(d,first),two=second?atom(d,second):xcb_atom_t{};if(!prop||!one||(second&&!two))return Status{Error::native_failure};xcb_client_message_event_t m{};m.response_type=XCB_CLIENT_MESSAGE;m.format=32;m.window=id;m.type=prop;m.data.data32[0]=mode;m.data.data32[1]=one;m.data.data32[2]=two;m.data.data32[3]=1;return checked(d,xcb_send_event_checked(d.c,0,d.screen->root,XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT|XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,reinterpret_cast<const char*>(&m)));};
@@ -141,7 +141,7 @@ Status NativeOps::action(Platform& p,std::uintptr_t w,WindowAction a,std::int32_
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::icon(Platform& p,std::uintptr_t w,ImageView img) noexcept {
  auto& d=x(p);auto prop=atom(d,"_NET_WM_ICON");if(!prop)return {Error::native_failure};
  auto n=img.pixels.size();if(n+2>xcb_get_maximum_request_length(d.c)-8)return {Error::invalid_argument};
@@ -196,7 +196,7 @@ Status NativeOps::warp_global(Platform& p,std::int32_t a,std::int32_t b) noexcep
 Status NativeOps::warp(Platform& p,std::uintptr_t w,std::int32_t a,std::int32_t b) noexcept {if(a<INT16_MIN||a>INT16_MAX||b<INT16_MIN||b>INT16_MAX)return {Error::invalid_argument};auto& d=x(p);return checked(d,xcb_warp_pointer_checked(d.c,XCB_NONE,w,0,0,0,0,a,b));}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status randr_displays(xcb_connection_t*,xcb_screen_t*,DisplayVisitor,void*) noexcept;
 Status randr_modes(xcb_connection_t*,xcb_screen_t*,std::uintptr_t,ModeVisitor,void*) noexcept;
 Status NativeOps::displays(Platform& p,DisplayVisitor cb,void* context) noexcept {
@@ -212,7 +212,7 @@ Result<WindowMetrics> NativeOps::metrics(Platform& p,std::uintptr_t n) noexcept 
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 xcb_atom_t mime_atom(Xcb& d,std::string_view m) noexcept;
 Status offer_formats(Xcb& d,std::span<const ClipboardFormat> formats) noexcept {
@@ -229,7 +229,7 @@ Status offer_formats(Xcb& d,std::span<const ClipboardFormat> formats) noexcept {
  auto* reply=xcb_get_selection_owner_reply(d.c,xcb_get_selection_owner(d.c,c.selection),nullptr);if(!reply)return {Error::native_failure};c.owns=reply->owner==c.window;std::free(reply);if(!c.owns)return {Error::native_failure};
  c.offers.swap(offers);c.owned.swap(bytes);return {};
 }
-Status request(Xcb& d,xcb_atom_t target) noexcept {if(!target)return {Error::unsupported};if(auto s=init_clipboard(d);!s)return s;auto& c=*d.clipboard;if(c.pending)return {Error::not_ready};auto* owner=xcb_get_selection_owner_reply(d.c,xcb_get_selection_owner(d.c,c.selection),nullptr);if(!owner)return {Error::native_failure};auto id=owner->owner;std::free(owner);c.owns=id==c.window;if(c.owns)return find_offer(c,target)?Status{}:Status{Error::unsupported};c.received.clear();c.received_target=0;c.result={Error::not_ready};if(!id){c.result={Error::native_failure};return c.result;}c.requested_target=target;auto s=checked(d,xcb_convert_selection_checked(d.c,c.window,c.selection,target,c.property,XCB_CURRENT_TIME));if(s)c.pending=true;return s;}
+Status request(Xcb& d,xcb_atom_t target) noexcept {if(!target)return {Error::unsupported};if(auto s=init_clipboard(d);!s)return s;auto& c=*d.clipboard;if(c.pending)return {Error::not_ready};auto* owner=xcb_get_selection_owner_reply(d.c,xcb_get_selection_owner(d.c,c.selection),nullptr);if(!owner)return {Error::native_failure};auto id=owner->owner;std::free(owner);c.owns=id==c.window;if(c.owns)return target==c.targets||find_offer(c,target)?Status{}:Status{Error::unsupported};c.received.clear();c.received_target=0;c.result={Error::not_ready};if(!id){c.result={Error::native_failure};return c.result;}c.requested_target=target;auto s=checked(d,xcb_convert_selection_checked(d.c,c.window,c.selection,target,c.property,XCB_CURRENT_TIME));if(s)c.pending=true;return s;}
 Result<std::size_t> read_data(Xcb& d,xcb_atom_t target,std::span<char> dest) noexcept {if(!d.clipboard)return std::unexpected(Status{Error::not_ready});auto& c=*d.clipboard;if(!c.owns&&!c.result)return std::unexpected(c.result);const auto* o=c.owns?find_offer(c,target):nullptr;if(c.owns?!o:c.received_target!=target)return std::unexpected(Status{Error::unsupported});std::span<const char> src=c.owns?payload(c,*o):c.received.view();if(!dest.empty()){if(dest.size()<src.size())return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(src.size())});if(!src.empty())std::copy(src.begin(),src.end(),dest.begin());}return src.size();}
 xcb_atom_t mime_atom(Xcb& d,std::string_view m) noexcept {if(m=="text/plain;charset=utf-8"||m=="text/plain")return d.utf8;auto* r=xcb_intern_atom_reply(d.c,xcb_intern_atom(d.c,0,static_cast<uint16_t>(m.size()),m.data()),nullptr);if(!r)return 0;auto a=r->atom;std::free(r);return a;}
 }
@@ -243,14 +243,14 @@ Result<std::size_t> NativeOps::get_data(Platform& p,std::string_view m,std::span
 
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Result<DisplayCapabilities> randr_caps(xcb_connection_t*,xcb_screen_t*,std::uintptr_t) noexcept;
 Status randr_set_mode(xcb_connection_t*,xcb_screen_t*,std::uintptr_t,const DisplayMode&) noexcept;
 Result<DisplayCapabilities> NativeOps::display_caps(Platform& p,std::uintptr_t id) noexcept {auto& d=x(p);return randr_caps(d.c,d.screen,id);}
 Status NativeOps::change_mode(Platform& p,std::uintptr_t id,const DisplayMode& mode) noexcept {auto& d=x(p);return randr_set_mode(d.c,d.screen,id,mode);}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::aspect(Platform& p,std::uintptr_t w,AspectLimits a) noexcept {auto* r=record(p,w);if(!r)return {Error::invalid_window};auto old=r->aspect;r->aspect=a;auto s=limits(p,w,r->limits);if(!s)r->aspect=old;return s;}
 Status NativeOps::transient(Platform& p,std::uintptr_t w,std::uintptr_t parent) noexcept {auto& d=x(p);auto id=static_cast<xcb_window_t>(parent);return parent?checked(d,xcb_change_property_checked(d.c,XCB_PROP_MODE_REPLACE,w,XCB_ATOM_WM_TRANSIENT_FOR,XCB_ATOM_WINDOW,32,1,&id)):checked(d,xcb_delete_property_checked(d.c,w,XCB_ATOM_WM_TRANSIENT_FOR));}
 Status NativeOps::modal(Platform& p,std::uintptr_t w,bool b) noexcept {auto& d=x(p);auto prop=atom(d,"_NET_WM_STATE"),mode=atom(d,"_NET_WM_STATE_MODAL");if(!prop||!mode)return {Error::native_failure};xcb_client_message_event_t m{};m.response_type=XCB_CLIENT_MESSAGE;m.format=32;m.window=w;m.type=prop;m.data.data32[0]=b?1:0;m.data.data32[1]=mode;m.data.data32[3]=1;return checked(d,xcb_send_event_checked(d.c,0,d.screen->root,XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT|XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,reinterpret_cast<const char*>(&m)));}
@@ -258,7 +258,7 @@ Status NativeOps::grab_keyboard(Platform& p,std::uintptr_t w,bool b) noexcept {a
 Status NativeOps::screensaver(Platform& p,bool b) noexcept {auto& d=x(p);if(d.screensaver_inhibited==b)return {};static xcb_extension_t extension{"MIT-SCREEN-SAVER",0};auto* ext=xcb_get_extension_data(d.c,&extension);if(!ext||!ext->present)return {Error::unsupported};struct Request{std::uint8_t major{},minor{};std::uint16_t length{};std::uint32_t suspend{};} q{};q.suspend=b; iovec v[4]{};v[2]={&q,sizeof(q)};v[3]={nullptr,0};const xcb_protocol_request_t req{2,&extension,5,1};auto s=checked(d,{xcb_send_request(d.c,XCB_REQUEST_CHECKED,v+2,&req)});if(s)d.screensaver_inhibited=b;return s;}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::shape(Platform& p,std::uintptr_t w,std::optional<ImageView> image,std::uint8_t threshold) noexcept {
 #if __has_include(<X11/extensions/shapeproto.h>)
     auto& d=x(p);static xcb_extension_t extension{"SHAPE",0};auto* ext=xcb_get_extension_data(d.c,&extension);if(!ext||!ext->present)return {Error::unsupported};
@@ -271,7 +271,7 @@ Status NativeOps::shape(Platform& p,std::uintptr_t w,std::optional<ImageView> im
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Result<std::size_t> NativeOps::icc_profile(Platform& p,std::uintptr_t,std::span<std::byte> output) noexcept {
     auto& d=x(p);std::size_t count=0;auto s=NativeOps::displays(p,[](void* context,const DisplayInfo&) noexcept {++*static_cast<std::size_t*>(context);return true;},&count);if(!s)return std::unexpected(s);
     // _ICC_PROFILE refers to X screen 0 / first Xinerama monitor; don't guess the
@@ -279,5 +279,27 @@ Result<std::size_t> NativeOps::icc_profile(Platform& p,std::uintptr_t,std::span<
     if(count!=1)return std::unexpected(Status{Error::unsupported});auto* atom_reply=xcb_intern_atom_reply(d.c,xcb_intern_atom(d.c,1,12,"_ICC_PROFILE"),nullptr);if(!atom_reply)return std::unexpected(Status{Error::native_failure});auto prop=atom_reply->atom;std::free(atom_reply);if(!prop)return std::unexpected(Status{Error::unsupported});
     auto units=static_cast<std::uint32_t>(std::min<std::uint64_t>(UINT32_MAX,(std::uint64_t(output.size())+3)/4));auto* r=xcb_get_property_reply(d.c,xcb_get_property(d.c,0,d.screen->root,prop,XCB_GET_PROPERTY_TYPE_ANY,0,units),nullptr);if(!r)return std::unexpected(Status{Error::native_failure});
     if(r->type==XCB_ATOM_NONE||r->format!=8){std::free(r);return std::unexpected(Status{Error::unsupported});}auto n=static_cast<std::size_t>(xcb_get_property_value_length(r));auto total=std::uint64_t(n)+r->bytes_after;if(total>SIZE_MAX){std::free(r);return std::unexpected(Status{Error::unsupported});}if(!output.empty()){if(output.size()<total||r->bytes_after){std::free(r);return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(total)});}if(n)std::memcpy(output.data(),xcb_get_property_value(r),n);}std::free(r);return static_cast<std::size_t>(total);
+}
+}
+
+namespace uwf::detail {
+Status NativeOps::request_formats(Platform& p) noexcept {auto& d=x(p);if(auto s=init_clipboard(d);!s)return s;return request(d,d.clipboard->targets);}
+Status NativeOps::formats(Platform& p,ClipboardFormatVisitor visitor,void* context) noexcept {
+    auto& d=x(p);if(!d.clipboard)return {Error::not_ready};auto& c=*d.clipboard;
+    if(!c.owns){if(!c.result)return c.result;if(c.received_target!=c.targets)return {Error::not_ready};}
+    // Unknown protocol targets are not MIME payloads; do not report them as such.
+    auto visit=[&](xcb_atom_t target)->bool {
+        if(target==d.utf8)return visitor(context,"text/plain;charset=utf-8");
+        auto* r=xcb_get_atom_name_reply(d.c,xcb_get_atom_name(d.c,target),nullptr);if(!r)return true;
+        std::string_view name{xcb_get_atom_name_name(r),static_cast<std::size_t>(xcb_get_atom_name_name_length(r))};
+        const bool keep=name.size()>255||name.find('/')==name.npos||name.find('\0')!=name.npos||visitor(context,name);
+        std::free(r);return keep;
+    };
+    if(c.owns){for(auto o:c.offers.view())if(!visit(o.target))break;}
+    else {
+        const auto bytes=c.received.view();if(bytes.size()%sizeof(xcb_atom_t))return {Error::native_failure};
+        for(std::size_t i=0;i<bytes.size();i+=sizeof(xcb_atom_t)){xcb_atom_t target{};std::memcpy(&target,bytes.data()+i,sizeof target);if(!visit(target))break;}
+    }
+    return {};
 }
 }

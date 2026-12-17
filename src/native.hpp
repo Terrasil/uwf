@@ -1,6 +1,6 @@
 #pragma once
-#include <tpl/platform.hpp>
-namespace tpl::detail {
+#include <uwf/platform.hpp>
+namespace uwf::detail {
 struct NativeOps {
     static void*& data(Platform& p) noexcept{return p.native_;}
     static const Config& config(Platform& p) noexcept{return p.config_;}
@@ -34,6 +34,8 @@ struct NativeOps {
     static Status grab_keyboard(Platform&,std::uintptr_t,bool) noexcept;
     static Status screensaver(Platform&,bool) noexcept;
     static Status set_formats(Platform&,std::span<const ClipboardFormat>) noexcept;
+    static Status request_formats(Platform&) noexcept;
+    static Status formats(Platform&,ClipboardFormatVisitor,void*) noexcept;
     static Status set_data(Platform&,std::string_view,std::span<const std::byte>) noexcept;
     static Status request_data(Platform&,std::string_view) noexcept;
     static Result<std::size_t> get_data(Platform&,std::string_view,std::span<std::byte>) noexcept;
@@ -61,7 +63,7 @@ struct NativeOps {
     static std::intptr_t wake_handle(Platform& p) noexcept {return p.wake_read_;}
     static Status wait_fd(Platform&,int fd,short events,std::uint32_t) noexcept;
     static Status wait_headless(Platform&,std::uint32_t) noexcept;
-#if defined(TPL_NATIVE_COCOA)
+#if defined(UWF_NATIVE_COCOA)
     static void wake_cocoa() noexcept;
 #endif
     static std::uintptr_t handle(Platform& p,Window w) noexcept {auto* r=p.find(w);return r?r->native:0;}

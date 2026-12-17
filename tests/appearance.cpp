@@ -1,9 +1,9 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdio>
 #include <cstdlib>
 #define CHECK(x) do { if(!(x)) { std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); std::abort(); } } while(false)
 int main() {
-    using namespace tpl;
+    using namespace uwf;
     Platform p;
     CHECK(p.set_theme(1,Theme::dark).code==Error::not_initialized);
     CHECK(p.init({.backend=Backend::headless}));

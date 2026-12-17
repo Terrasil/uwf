@@ -1,8 +1,8 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdlib>
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
  VirtualJoystick v;Joystick j;CHECK(!j.open(v));
  constexpr JoystickAxis desc[]={{44,-1000,1000,0},{95,0,1000,0}};
  CHECK(v.attach({desc,2048,2,123,456,true,4096}));CHECK(j.open(v));CHECK(j.info()->buttons==2048);CHECK(j.axes()==2);CHECK(j.buttons()==2048);
@@ -10,7 +10,7 @@ int main(){using namespace tpl;
  std::array<Joystick::Sample,2> out{};CHECK(j.read(out)==2);CHECK(out[0].code==2047&&out[0].value==1&&out[0].type==1);CHECK(out[1].code==44&&out[1].value==1000);
  CHECK(v.set_button(2047,false));CHECK(j.read(out)==2);CHECK(out[0].code==95&&out[1].type==static_cast<unsigned>(VirtualSampleType::hat));CHECK(j.read(out)==1&&out[0].code==2047&&out[0].value==0);CHECK(j.read(out)==0);
  CHECK(v.set_button(2047,true));
-#if TPL_GAMEPAD
+#if UWF_GAMEPAD
  constexpr ButtonBinding<GamepadButton> buttons[]={{GamepadButton::south,2047}};
  constexpr AxisBinding<GamepadAxis> axes[]={{GamepadAxis::left_x,44,true},{GamepadAxis::right_trigger,95,false}};
  auto mapping=PreparedGamepadMapping::prepare({buttons,axes},v.button_view(),v.axis_view());CHECK(mapping);auto state=mapping->read(v.button_view(),v.axis_view());CHECK(state&&state->down(GamepadButton::south)&&state->lx==-32768&&state->rt==255);

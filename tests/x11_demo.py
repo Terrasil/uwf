@@ -1,5 +1,5 @@
-# Run with: xvfb-run -a -s '-screen 0 1600x1000x24' python3 tests/x11_demo.py build/tpl_example
-# Requires libX11 and libXtst. Sends input through the X server, not directly into tpl.
+# Run with: xvfb-run -a -s '-screen 0 1600x1000x24' python3 tests/x11_demo.py build/uwf_example
+# Requires libX11 and libXtst. Sends input through the X server, not directly into uwf.
 import ctypes as C
 import subprocess, time, sys, tempfile
 X=C.CDLL('libX11.so.6'); T=C.CDLL('libXtst.so.6')
@@ -48,7 +48,7 @@ with tempfile.TemporaryFile() as output:
   key('F4');await_output('[ok] system cursor')
   key('F5');await_output('[ok] custom cursor')
   key('F6');time.sleep(.35);key('F7');await_output('[ok] default cursor')
-  key('F11');await_output('[ok] copy clipboard');key('F12');await_output('Clipboard: tpl demo clipboard')
+  key('F11');await_output('[ok] copy clipboard');key('F12');await_output('Clipboard: uwf demo clipboard')
   key('2');await_output('Window 2 client=');X.XSetInputFocus(d,child,1,0);X.XSync(d,0)
   key('2');await_output('[ok] destroy second window')
   key('d');await_output('theme light');key('d');await_output('theme dark')
@@ -56,7 +56,7 @@ with tempfile.TemporaryFile() as output:
   key('p');time.sleep(.05)
   key('Escape');p.wait(timeout=5)
   out=content();print(out)
-  for expected in ['=== Native input inventory ===','=== Displays ===','key_down A (key=4','key_up A (key=4', 'mouse_down left (0) at (40,50)', 'mouse_up left (0) at (40,50)', 'scroll a=0 b=120','key_down escape (key=41','tpl demo stopped.']:
+  for expected in ['=== Native input inventory ===','=== Displays ===','key_down A (key=4','key_up A (key=4', 'mouse_down left (0) at (40,50)', 'mouse_up left (0) at (40,50)', 'scroll a=0 b=120','key_down escape (key=41','uwf demo stopped.']:
    assert expected in out,expected
   assert p.returncode==0
  finally:

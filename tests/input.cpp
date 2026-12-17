@@ -1,14 +1,14 @@
-#include <tpl/platform.hpp>
-#include <tpl/image_cursor_animation.hpp>
-#if TPL_HID
-#include <tpl/hid.hpp>
+#include <uwf/platform.hpp>
+#include <uwf/image_cursor_animation.hpp>
+#if UWF_HID
+#include <uwf/hid.hpp>
 #endif
-#if TPL_GAMEPAD
-#include <tpl/gamepad.hpp>
+#if UWF_GAMEPAD
+#include <uwf/gamepad.hpp>
 #endif
 #include <cstdlib>
 #define CHECK(x) do {if(!(x))std::abort();}while(false)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
  Platform p; CHECK(p.init({.backend=Backend::headless,.event_mode=EventMode::hybrid}));
  const auto w=p.create();CHECK(w);
  constexpr PointerAttributes attrs{12345,-4500,2100,true,true};
@@ -19,7 +19,7 @@ int main(){using namespace tpl;
  static_assert(key_from_win32(0x14b)==Key::left && key_from_evdev(105)==Key::left);
  std::array<uint32_t,4> pixels{};ImageView image{pixels,2,2};CHECK(p.set_icon(*w,image));CHECK(p.set_cursor(*w,SystemCursor::hand));CHECK(!p.set_cursor(*w,image,2,0));CHECK(p.flash(*w));CHECK(!p.size_limits(*w,{100,0,10,0}));CHECK(p.size_limits(*w,{10,10,100,100}));
  std::array<ImageCursorFrame,2> frames{{{image,10,0,0},{image,20,1,1}}};ImageCursorAnimation anim;CHECK(anim.init(frames));CHECK(anim.next_delay_ns(0)==10);CHECK(anim.next_delay_ns(10)==20);CHECK(anim.next_delay_ns(29)==1);CHECK(anim.next_delay_ns(10,false)==UINT64_MAX);CHECK(anim.update(p,*w,0));CHECK(anim.update(p,*w,11));CHECK(anim.update(p,*w,30));
-#if TPL_HID
+#if UWF_HID
  HidDevice hid;std::array<std::byte,4> buf{};CHECK(hid.read(buf).error().code==Error::not_initialized);CHECK(!hid.open(""));CHECK(!hid.open("/definitely-not-a-hid-device"));CHECK(!hid.is_open());CHECK(!enumerate_hid(nullptr));
 #if defined(__linux__) && !defined(__ANDROID__)
  CHECK(enumerate_hid([](void*,std::string_view) noexcept {return true;}));
@@ -35,7 +35,7 @@ int main(){using namespace tpl;
  CHECK(p.update());CHECK(p.events().empty());CHECK((*p.state_view(*w))->input.button(MouseButton::right));
  CHECK(p.inject({EventType::focus_lost,*w}));CHECK(!(*p.state_view(*w))->input.button(MouseButton::right));
  CHECK(p.shutdown());
-#if TPL_GAMEPAD
+#if UWF_GAMEPAD
  constexpr GamepadState before{}, after{true,static_cast<std::uint16_t>(PadButton::a)};
  static_assert(after.down(PadButton::a)&&after.pressed(PadButton::a,before));
  static_assert(GamepadState::axis(-32768)==-1.f&&GamepadState::axis(32767)==1.f);

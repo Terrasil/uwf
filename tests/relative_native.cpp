@@ -1,4 +1,4 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <xcb/xcb.h>
@@ -9,7 +9,7 @@
 #include <X11/extensions/xtestproto.h>
 #endif
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
  Platform p;CHECK(p.init({.backend=Backend::xcb,.event_mode=EventMode::events,.raw_mouse=true}));auto a=p.create({.width=100,.height=100}),b=p.create({.width=100,.height=100});CHECK(a&&b);auto h=p.native_handle(*a),h2=p.native_handle(*b);CHECK(h&&h2);auto* c=static_cast<xcb_connection_t*>(h->connection);
  CHECK(p.warp_global_pointer(300,200));auto pos=p.global_pointer();CHECK(pos&&pos->x==300&&pos->y==200&&pos->known_buttons==7);CHECK(!pos->button(MouseButton::x1));CHECK(p.window_action(*a,WindowAction::focus));CHECK(p.poll());CHECK(p.set_cursor(*a,SystemCursor::hand));CHECK(p.set_relative_mouse_mode(*a,true));CHECK(p.relative_mouse_mode(*a)==true);CHECK(!p.window_action(*b,WindowAction::mouse_capture,1));
 #if __has_include(<X11/extensions/xtestproto.h>)

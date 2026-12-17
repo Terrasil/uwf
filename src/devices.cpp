@@ -1,4 +1,4 @@
-#include <tpl/devices.hpp>
+#include <uwf/devices.hpp>
 #include <memory>
 #include <cstring>
 #include <climits>
@@ -20,18 +20,18 @@
 #elif defined(__APPLE__)
 #include <TargetConditionals.h>
 #if TARGET_OS_IOS
-extern "C" tpl::Status tpl_ios_devices(tpl::DeviceVisitor,void*) noexcept;
+extern "C" uwf::Status uwf_ios_devices(uwf::DeviceVisitor,void*) noexcept;
 #endif
 #if TARGET_OS_OSX
-#define TPL_MAC_INVENTORY 1
+#define UWF_MAC_INVENTORY 1
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hid/IOHIDManager.h>
 #endif
 #endif
 
-namespace tpl {
+namespace uwf {
 namespace {
-#if defined(_WIN32) || defined(TPL_MAC_INVENTORY)
+#if defined(_WIN32) || defined(UWF_MAC_INVENTORY)
 // Only the occasional inventory operation allocates, if an OS string/list
 // exceeds inline capacity. No allocation or retained state on the frame path.
 template<class T,std::size_t N> struct Scratch {
@@ -205,7 +205,7 @@ Status enumerate_devices(DeviceVisitor visitor,void* context) noexcept {
         if(!visitor(context,d))break;
     }
     closedir(directory);return result;
-#elif defined(TPL_MAC_INVENTORY)
+#elif defined(UWF_MAC_INVENTORY)
     auto manager=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);if(!manager)return {Error::native_failure};
     IOHIDManagerSetDeviceMatching(manager,nullptr);
     auto devices=IOHIDManagerCopyDevices(manager);
@@ -235,7 +235,7 @@ Status enumerate_devices(DeviceVisitor visitor,void* context) noexcept {
     }
     CFRelease(devices);CFRelease(manager);return result;
 #elif defined(__APPLE__) && TARGET_OS_IOS
-    return tpl_ios_devices(visitor,context);
+    return uwf_ios_devices(visitor,context);
 #else
     (void)context;return {Error::unsupported};
 #endif

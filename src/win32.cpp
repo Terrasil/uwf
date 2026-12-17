@@ -11,11 +11,12 @@
 #include <cstring>
 #include "native.hpp"
 #include "shape_runs.hpp"
-namespace tpl::detail {
+#include <uwf/pixels.hpp>
+namespace uwf::detail {
 namespace {
-constexpr wchar_t cls[]=L"tpl.Window.v01";
-#if TPL_OPENGL
-constexpr wchar_t gl_cls[]=L"tpl.GLWindow.v01";
+constexpr wchar_t cls[]=L"uwf.Window.v01";
+#if UWF_OPENGL
+constexpr wchar_t gl_cls[]=L"uwf.GLWindow.v01";
 #endif
 struct CreateArgs {Platform* p;Window id;};
 struct Win {HINSTANCE instance{}; bool registered{},gl_registered{},screensaver_inhibited{};};
@@ -114,6 +115,7 @@ case WM_SETTINGCHANGE: {
     return DefWindowProcW(h,m,w,l);
 }
 case WM_NCHITTEST:{
+    if(auto* r=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h));r&&r->role==WindowRole::tooltip)return HTTRANSPARENT;
     const auto hit=DefWindowProcW(h,m,w,l);
     if(auto* r=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h))){
         if(hit==HTCLIENT&&r->hit_test){POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};if(ScreenToClient(h,&pt)){const bool can_resize=r->native_resizable;auto mode=r->hit_test(r->hit_context,id,pt.x,pt.y);if(mode==HitTest::draggable)return HTCAPTION;if(can_resize){switch(mode){case HitTest::resize_top_left:return HTTOPLEFT;case HitTest::resize_top:return HTTOP;case HitTest::resize_top_right:return HTTOPRIGHT;case HitTest::resize_right:return HTRIGHT;case HitTest::resize_bottom_right:return HTBOTTOMRIGHT;case HitTest::resize_bottom:return HTBOTTOM;case HitTest::resize_bottom_left:return HTBOTTOMLEFT;case HitTest::resize_left:return HTLEFT;default:break;}}}}
@@ -173,8 +175,7 @@ case WM_SETFOCUS:case WM_KILLFOCUS:if(m==WM_KILLFOCUS){if(auto* r=NativeOps::rec
 case WM_KEYDOWN:case WM_SYSKEYDOWN:case WM_KEYUP:case WM_SYSKEYUP:e.type=(m==WM_KEYDOWN||m==WM_SYSKEYDOWN)?EventType::key_down:EventType::key_up;e.native=(static_cast<unsigned long long>(l)>>16)&0x1ff;e.code=static_cast<unsigned>(key_from_win32(static_cast<unsigned>(e.native)));if(w==VK_PAUSE)e.code=static_cast<unsigned>(Key::pause);break;
 case WM_CHAR:case WM_UNICHAR:{
  if(m==WM_UNICHAR&&w==UNICODE_NOCHAR)return TRUE;
- if(!NativeOps::config(*p).text_input)return 0;
- auto* r=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h));if(!r)return 0;
+ auto* r=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h));if(!r||!r->text_enabled)return 0;
  auto u=static_cast<std::uint32_t>(w);if(m==WM_CHAR&&u>=0xd800&&u<=0xdbff){r->high_surrogate=static_cast<std::uint16_t>(u);return 0;}
  if(m==WM_CHAR&&u>=0xdc00&&u<=0xdfff){u=r->high_surrogate?0x10000u+((r->high_surrogate-0xd800u)<<10)+(u-0xdc00u):0xfffdu;}
  else if(r->high_surrogate){e.type=EventType::text;e.code=0xfffd;NativeOps::event(*p,e);}
@@ -198,47 +199,66 @@ case WM_INPUT:{
     // applications because RAWINPUTHEADER does not contain the target HWND.
     if(NativeOps::config(*p).raw_batch&&NativeOps::window_count(*p)==1&&GetForegroundWindow()==h)drain_raw_batch(*p,id);
     return DefWindowProcW(h,m,w,l);}
-case WM_IME_COMPOSITION:{const auto& cfg=NativeOps::config(*p);if(cfg.text_input&&cfg.composition_handler&&(l&GCS_COMPSTR)){if(auto im=ImmGetContext(h)){
+case WM_IME_COMPOSITION:{const auto& cfg=NativeOps::config(*p);if(auto* rec=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h));rec&&rec->text_enabled&&cfg.composition_handler&&(l&GCS_COMPSTR)){if(auto im=ImmGetContext(h)){
     const auto bytes=ImmGetCompositionStringW(im,GCS_COMPSTR,nullptr,0);const auto cursor=ImmGetCompositionStringW(im,GCS_CURSORPOS,nullptr,0);
     if(bytes>=0&&bytes%sizeof(wchar_t)==0){wchar_t local[256];std::unique_ptr<wchar_t[]> extra;auto* text=local;const auto units=static_cast<std::size_t>(bytes)/sizeof(wchar_t);if(units>std::size(local)){extra.reset(new(std::nothrow) wchar_t[units]);text=extra.get();}
         if(text&&ImmGetCompositionStringW(im,GCS_COMPSTR,text,bytes)==bytes){int n=units?WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,int(units),nullptr,0,nullptr,nullptr):0;char small[768];std::unique_ptr<char[]> out;char* utf8=small;if(n>int(sizeof(small))){out.reset(new(std::nothrow) char[n]);utf8=out.get();}if(utf8&&(!units||(n>0&&WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,int(units),utf8,n,nullptr,nullptr))))cfg.composition_handler(cfg.composition_context,id,{utf8,static_cast<std::size_t>(n)},cursor>=0?static_cast<std::uint32_t>(cursor):0);}
     }ImmReleaseContext(h,im);}}return DefWindowProcW(h,m,w,l);}
-case WM_IME_ENDCOMPOSITION:{const auto& cfg=NativeOps::config(*p);if(cfg.composition_handler)cfg.composition_handler(cfg.composition_context,id,{},0);return DefWindowProcW(h,m,w,l);}
+case WM_IME_ENDCOMPOSITION:{const auto& cfg=NativeOps::config(*p);if(auto* rec=NativeOps::record(*p,reinterpret_cast<std::uintptr_t>(h));rec&&rec->text_enabled&&cfg.composition_handler)cfg.composition_handler(cfg.composition_context,id,{},0);return DefWindowProcW(h,m,w,l);}
 
 default:return DefWindowProcW(h,m,w,l);}
 NativeOps::event(*p,e);return DefWindowProcW(h,m,w,l);}
 }
 Status NativeOps::init(Platform& p) noexcept {auto* d=new(std::nothrow) Win;if(!d)return {Error::out_of_memory};d->instance=GetModuleHandleW(nullptr);WNDCLASSEXW c{};c.cbSize=sizeof(c);c.hInstance=d->instance;c.lpfnWndProc=proc;c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));c.hIcon=LoadIconW(nullptr,MAKEINTRESOURCEW(32512));c.hIconSm=c.hIcon;if(!RegisterClassExW(&c)){auto s=last();delete d;return s;}d->registered=true;data(p)=d;
-#if TPL_OPENGL
+#if UWF_OPENGL
 c.style=CS_OWNDC;c.lpszClassName=gl_cls;if(!RegisterClassExW(&c)){auto s=last();shutdown(p);return s;}d->gl_registered=true;
 #endif
 if(config(p).raw_mouse||config(p).raw_keyboard){RAWINPUTDEVICE r[2]{};UINT count=0;if(config(p).raw_mouse)r[count++]={1,2,RIDEV_DEVNOTIFY,nullptr};if(config(p).raw_keyboard)r[count++]={1,6,RIDEV_DEVNOTIFY,nullptr};if(!RegisterRawInputDevices(r,count,sizeof(r[0]))){auto s=last();shutdown(p);return s;}}return {};}
 void NativeOps::shutdown(Platform& p) noexcept {auto* d=static_cast<Win*>(data(p));if(d->screensaver_inhibited)(void)screensaver(p,false);if(config(p).raw_mouse||config(p).raw_keyboard){RAWINPUTDEVICE r[2]{};UINT count=0;if(config(p).raw_mouse)r[count++]={1,2,RIDEV_REMOVE,nullptr};if(config(p).raw_keyboard)r[count++]={1,6,RIDEV_REMOVE,nullptr};RegisterRawInputDevices(r,count,sizeof(r[0]));}
-#if TPL_OPENGL
+#if UWF_OPENGL
 if(d->gl_registered)UnregisterClassW(gl_cls,d->instance);
 #endif
 if(d->registered)UnregisterClassW(cls,d->instance);delete d;data(p)=nullptr;}
-Result<std::uintptr_t> NativeOps::create(Platform& p,Window id,const WindowDesc& d) noexcept {Wide t;if(auto s=t.convert(d.title);!s)return std::unexpected(s);DWORD style=static_cast<DWORD>(window_style(true,d.resizable,d.maximizable,d.minimizable));RECT r{0,0,static_cast<LONG>(d.width),static_cast<LONG>(d.height)};if(!AdjustWindowRectEx(&r,style,FALSE,0))return std::unexpected(last());CreateArgs args{&p,id};const wchar_t* class_name=cls;
-#if TPL_OPENGL
-if(d.graphics==GraphicsApi::opengl)class_name=gl_cls;
+Result<std::uintptr_t> NativeOps::create(Platform& p,Window id,const WindowDesc& d) noexcept {
+    Wide t;if(auto s=t.convert(d.title);!s)return std::unexpected(s);
+    const bool popup=d.role!=WindowRole::normal;
+    const DWORD style=static_cast<DWORD>(popup?WS_POPUP:window_style(true,d.resizable,d.maximizable,d.minimizable));
+    DWORD ex=popup?WS_EX_TOOLWINDOW:0;
+    if(d.role==WindowRole::tooltip)ex|=WS_EX_NOACTIVATE;
+    RECT r{0,0,static_cast<LONG>(d.width),static_cast<LONG>(d.height)};
+    if(!AdjustWindowRectEx(&r,style,FALSE,ex))return std::unexpected(last());
+    HWND owner=nullptr;int x=CW_USEDEFAULT,y=CW_USEDEFAULT;
+    if(popup){
+        owner=reinterpret_cast<HWND>(handle(p,d.parent));POINT origin{};
+        if(!owner||!ClientToScreen(owner,&origin))return std::unexpected(last());
+        auto xx=std::int64_t(origin.x)+d.offset_x,yy=std::int64_t(origin.y)+d.offset_y;
+        if(xx<INT32_MIN||xx>INT32_MAX||yy<INT32_MIN||yy>INT32_MAX)return std::unexpected(Status{Error::invalid_argument});
+        x=static_cast<int>(xx);y=static_cast<int>(yy);
+    }
+    CreateArgs args{&p,id};const wchar_t* class_name=cls;
+#if UWF_OPENGL
+    if(d.graphics==GraphicsApi::opengl)class_name=gl_cls;
 #else
-if(d.graphics==GraphicsApi::opengl)return std::unexpected(Status{Error::unsupported});
+    if(d.graphics==GraphicsApi::opengl)return std::unexpected(Status{Error::unsupported});
 #endif
-auto h=CreateWindowExW(0,class_name,t.p,style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,win(p).instance,&args);if(!h)return std::unexpected(last());
+    auto h=CreateWindowExW(ex,class_name,t.p,style,x,y,r.right-r.left,r.bottom-r.top,owner,nullptr,win(p).instance,&args);
+    if(!h)return std::unexpected(last());
     auto appearance=apply_theme(h,d.theme);
     if(!appearance&&d.theme!=Theme::system){DestroyWindow(h);return std::unexpected(appearance);}
-    if(!d.resizable)size_menu(h,false);
+    if(!d.resizable&&!popup)size_menu(h,false);
     (void)AddClipboardFormatListener(h);
-    if(d.visible)ShowWindow(h,SW_SHOW);return reinterpret_cast<std::uintptr_t>(h);}
+    if(d.visible)ShowWindow(h,d.role==WindowRole::tooltip?SW_SHOWNOACTIVATE:SW_SHOW);
+    return reinterpret_cast<std::uintptr_t>(h);
+}
 Status NativeOps::destroy(Platform& p,std::uintptr_t w) noexcept{auto* r=record(p,w);if(r&&r->confined){ClipCursor(nullptr);r->confined=false;}(void)RemoveClipboardFormatListener(reinterpret_cast<HWND>(w));if(!DestroyWindow(reinterpret_cast<HWND>(w)))return last();if(r){if(r->icon)DestroyIcon(reinterpret_cast<HICON>(r->icon));if(r->cursor_owned&&r->cursor)DestroyCursor(reinterpret_cast<HCURSOR>(r->cursor));}return {};}
 Status NativeOps::resize(Platform&,std::uintptr_t w,std::uint32_t a,std::uint32_t b) noexcept {auto h=reinterpret_cast<HWND>(w);RECT r{0,0,static_cast<LONG>(a),static_cast<LONG>(b)};if(!adjust_frame(h,r,static_cast<DWORD>(GetWindowLongPtrW(h,GWL_STYLE)),static_cast<DWORD>(GetWindowLongPtrW(h,GWL_EXSTYLE))))return last();return SetWindowPos(h,nullptr,0,0,r.right-r.left,r.bottom-r.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)?Status{}:last();}
-Status NativeOps::show(Platform&,std::uintptr_t w,bool b) noexcept{ShowWindow(reinterpret_cast<HWND>(w),b?SW_SHOW:SW_HIDE);return {};}
+Status NativeOps::show(Platform& p,std::uintptr_t w,bool b) noexcept{auto* r=record(p,w);ShowWindow(reinterpret_cast<HWND>(w),b?(r&&r->role==WindowRole::tooltip?SW_SHOWNOACTIVATE:SW_SHOW):SW_HIDE);return {};}
 Status NativeOps::title(Platform&,std::uintptr_t w,std::string_view v) noexcept{Wide t;if(auto s=t.convert(v);!s)return s;return SetWindowTextW(reinterpret_cast<HWND>(w),t.p)?Status{}:last();}
-Status NativeOps::poll(Platform& p) noexcept {MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){if(m.message==WM_QUIT){for(auto& r:p.windows_.view())event(p,{EventType::close_requested,r.state.id});break;}if(config(p).text_input)TranslateMessage(&m);DispatchMessageW(&m);}return {};}
+Status NativeOps::poll(Platform& p) noexcept {MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){if(m.message==WM_QUIT){for(auto& r:p.windows_.view())event(p,{EventType::close_requested,r.state.id});break;}if(auto* rec=record(p,reinterpret_cast<std::uintptr_t>(m.hwnd));!rec||rec->text_enabled)TranslateMessage(&m);DispatchMessageW(&m);}return {};}
 void* NativeOps::connection(Platform& p) noexcept{return win(p).instance;}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::wait(Platform& p,std::uint32_t ms) noexcept {HANDLE h=reinterpret_cast<HANDLE>(wake_handle(p));auto r=MsgWaitForMultipleObjectsEx(threading_enabled?1:0,threading_enabled?&h:nullptr,ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);return r==WAIT_FAILED?last():Status{};}
 Status NativeOps::action(Platform& p,std::uintptr_t w,WindowAction a,std::int32_t x,std::int32_t y) noexcept {
  auto h=reinterpret_cast<HWND>(w);auto pos=[&](HWND z,int px,int py,int flags){return SetWindowPos(h,z,px,py,0,0,flags|SWP_NOSIZE)?Status{}:last();};
@@ -276,12 +296,12 @@ Status NativeOps::action(Platform& p,std::uintptr_t w,WindowAction a,std::int32_
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 HICON image_handle(ImageView img,bool icon,unsigned x,unsigned y) {
  BITMAPV5HEADER b{};b.bV5Size=sizeof(b);b.bV5Width=static_cast<LONG>(img.width);b.bV5Height=-static_cast<LONG>(img.height);b.bV5Planes=1;b.bV5BitCount=32;b.bV5Compression=BI_BITFIELDS;b.bV5RedMask=0xff0000;b.bV5GreenMask=0xff00;b.bV5BlueMask=0xff;b.bV5AlphaMask=0xff000000;
  void* pixels{};auto color=CreateDIBSection(nullptr,reinterpret_cast<BITMAPINFO*>(&b),DIB_RGB_COLORS,&pixels,nullptr,0);if(!color)return nullptr;
- auto* dst=static_cast<std::uint32_t*>(pixels);for(std::size_t i=0;i<img.pixels.size();++i){auto c=img.pixels[i],a=c>>24;dst[i]=(a<<24)|((((c>>16)&255)*a/255)<<16)|((((c>>8)&255)*a/255)<<8)|((c&255)*a/255);}
+ auto* dst=static_cast<std::uint32_t*>(pixels);(void)premultiply_argb(img.pixels,{dst,img.pixels.size()});
  const auto mask_bytes=((std::size_t(img.width)+15)/16)*2*img.height;auto* bits=new(std::nothrow) unsigned char[mask_bytes]{};if(!bits){DeleteObject(color);SetLastError(ERROR_NOT_ENOUGH_MEMORY);return nullptr;}auto mask=CreateBitmap(img.width,img.height,1,1,bits);delete[] bits;if(!mask){DeleteObject(color);return nullptr;}
  ICONINFO info{icon?TRUE:FALSE,x,y,mask,color};auto result=CreateIconIndirect(&info);DeleteObject(mask);DeleteObject(color);return result;
 }
@@ -319,7 +339,7 @@ Status NativeOps::warp_global(Platform&,std::int32_t x,std::int32_t y) noexcept 
 Status NativeOps::warp(Platform&,std::uintptr_t w,std::int32_t x,std::int32_t y) noexcept {POINT pt{x,y};if(!ClientToScreen(reinterpret_cast<HWND>(w),&pt))return last();return SetCursorPos(pt.x,pt.y)?Status{}:last();}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::progress(Platform&,std::uintptr_t w,ProgressState state,std::uint32_t value) noexcept {
  // No persistent COM object or COM initialization in the hot path. Caller may already own the apartment.
  HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)return {Error::native_failure,init};
@@ -329,7 +349,7 @@ Status NativeOps::progress(Platform&,std::uintptr_t w,ProgressState state,std::u
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 Rect rect_of(const RECT& r) noexcept {return {r.left,r.top,static_cast<std::uint32_t>(std::max<LONG>(0,r.right-r.left)),static_cast<std::uint32_t>(std::max<LONG>(0,r.bottom-r.top))};}
 struct MonitorWalk {DisplayVisitor visitor;void* context;Status status{};bool stopped{};};
@@ -362,14 +382,14 @@ Result<std::size_t> NativeOps::clipboard(Platform&,std::span<char> dest) noexcep
 }
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 namespace {
 // Registered formats retain their conventional external byte representation. A
-// private size table supplies exact lengths for tpl-produced arbitrary binary data,
+// private size table supplies exact lengths for uwf-produced arbitrary binary data,
 // since GlobalSize can be larger than the requested allocation.
 struct ClipboardLength {std::uint64_t size{};std::uint32_t format{};std::uint32_t reserved{};};
 struct ClipboardBlock {UINT format{};HGLOBAL memory{};};
-UINT length_format() noexcept {return RegisterClipboardFormatW(L"tpl.clipboard.length.v1");}
+UINT length_format() noexcept {return RegisterClipboardFormatW(L"uwf.clipboard.length.v1");}
 Result<UINT> native_mime(std::string_view mime) noexcept {
  if(mime=="text/plain"||mime=="text/plain;charset=utf-8")return UINT(CF_UNICODETEXT);
  if(mime=="image/png"){auto f=RegisterClipboardFormatW(L"PNG");return f?Result<UINT>{f}:std::unexpected(last());}
@@ -408,24 +428,66 @@ Result<std::size_t> NativeOps::get_data(Platform& p,std::string_view m,std::span
 }
 }
 
-namespace tpl::detail {Status NativeOps::text_input_rect(Platform&,std::uintptr_t n,Rect r) noexcept {auto h=reinterpret_cast<HWND>(n);auto im=ImmGetContext(h);if(!im)return {Error::unsupported};COMPOSITIONFORM form{};form.dwStyle=CFS_POINT;form.ptCurrentPos={r.x,r.y};BOOL a=ImmSetCompositionWindow(im,&form);CANDIDATEFORM candidate{};candidate.dwStyle=CFS_EXCLUDE;candidate.ptCurrentPos={r.x,static_cast<LONG>(std::int64_t(r.y)+r.height)};candidate.rcArea={r.x,r.y,static_cast<LONG>(std::int64_t(r.x)+r.width),static_cast<LONG>(std::int64_t(r.y)+r.height)};BOOL b=ImmSetCandidateWindow(im,&candidate);ImmReleaseContext(h,im);return a&&b?Status{}:Status{Error::native_failure};}}
+namespace uwf::detail {Status NativeOps::text_input_rect(Platform&,std::uintptr_t n,Rect r) noexcept {auto h=reinterpret_cast<HWND>(n);auto im=ImmGetContext(h);if(!im)return {Error::unsupported};COMPOSITIONFORM form{};form.dwStyle=CFS_POINT;form.ptCurrentPos={r.x,r.y};BOOL a=ImmSetCompositionWindow(im,&form);CANDIDATEFORM candidate{};candidate.dwStyle=CFS_EXCLUDE;candidate.ptCurrentPos={r.x,static_cast<LONG>(std::int64_t(r.y)+r.height)};candidate.rcArea={r.x,r.y,static_cast<LONG>(std::int64_t(r.x)+r.width),static_cast<LONG>(std::int64_t(r.y)+r.height)};BOOL b=ImmSetCandidateWindow(im,&candidate);ImmReleaseContext(h,im);return a&&b?Status{}:Status{Error::native_failure};}}
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::aspect(Platform&,std::uintptr_t,AspectLimits) noexcept{return {};}
 Status NativeOps::transient(Platform&,std::uintptr_t w,std::uintptr_t parent) noexcept {SetLastError(0);auto r=SetWindowLongPtrW(reinterpret_cast<HWND>(w),GWLP_HWNDPARENT,static_cast<LONG_PTR>(parent));return !r&&GetLastError()?last():Status{};}
 Status NativeOps::screensaver(Platform& p,bool b) noexcept {auto& d=win(p);if(d.screensaver_inhibited==b)return {};if(!SetThreadExecutionState(ES_CONTINUOUS|(b?ES_DISPLAY_REQUIRED:0)))return last();d.screensaver_inhibited=b;return {};}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Status NativeOps::shape(Platform&,std::uintptr_t w,std::optional<ImageView> image,std::uint8_t threshold) noexcept {auto h=reinterpret_cast<HWND>(w);if(!image)return SetWindowRgn(h,nullptr,TRUE)?Status{}:last();Buffer<RECT,64> runs;auto s=alpha_runs(*image,threshold,[&](auto x,auto y,auto len){return runs.push({static_cast<LONG>(x),static_cast<LONG>(y),static_cast<LONG>(x+len),static_cast<LONG>(y+1)});});if(!s)return s;HRGN region{};if(!runs.size())region=CreateRectRgn(0,0,0,0);else{auto bytes=std::uint64_t(runs.size())*sizeof(RECT)+sizeof(RGNDATAHEADER);if(bytes>UINT32_MAX)return {Error::unsupported};auto* data=new(std::nothrow) std::byte[static_cast<std::size_t>(bytes)];if(!data)return {Error::out_of_memory};auto* header=reinterpret_cast<RGNDATAHEADER*>(data);*header={sizeof(RGNDATAHEADER),RDH_RECTANGLES,static_cast<DWORD>(runs.size()),static_cast<DWORD>(runs.size()*sizeof(RECT)),{0,0,static_cast<LONG>(image->width),static_cast<LONG>(image->height)}};std::memcpy(data+sizeof(*header),runs.view().data(),runs.size()*sizeof(RECT));region=ExtCreateRegion(nullptr,static_cast<DWORD>(bytes),reinterpret_cast<RGNDATA*>(data));delete[] data;}if(!region)return last();if(!SetWindowRgn(h,region,TRUE)){auto s=last();DeleteObject(region);return s;}return {};}
 }
 
-namespace tpl::detail {
+namespace uwf::detail {
 Result<std::size_t> NativeOps::icc_profile(Platform&,std::uintptr_t w,std::span<std::byte> output) noexcept {
     MONITORINFOEXW monitor{};monitor.cbSize=sizeof(monitor);if(!GetMonitorInfoW(MonitorFromWindow(reinterpret_cast<HWND>(w),MONITOR_DEFAULTTONEAREST),reinterpret_cast<MONITORINFO*>(&monitor)))return std::unexpected(last());
     HDC dc=CreateDCW(L"DISPLAY",monitor.szDevice,nullptr,nullptr);if(!dc)return std::unexpected(last());DWORD len=0;GetICMProfileW(dc,&len,nullptr);if(!len){auto s=last();DeleteDC(dc);return std::unexpected(s);}
     wchar_t local[512];auto* path=local;std::unique_ptr<wchar_t[]> extra;if(len>std::size(local)){extra.reset(new(std::nothrow) wchar_t[len]);if(!extra){DeleteDC(dc);return std::unexpected(Status{Error::out_of_memory});}path=extra.get();}if(!GetICMProfileW(dc,&len,path)){auto s=last();DeleteDC(dc);return std::unexpected(s);}DeleteDC(dc);
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)return std::unexpected(last());LARGE_INTEGER size{};if(!GetFileSizeEx(file,&size)){auto s=last();CloseHandle(file);return std::unexpected(s);}if(size.QuadPart<0||static_cast<std::uint64_t>(size.QuadPart)>SIZE_MAX){CloseHandle(file);return std::unexpected(Status{Error::unsupported});}auto n=static_cast<std::size_t>(size.QuadPart);
     if(!output.empty()){if(output.size()<n){CloseHandle(file);return std::unexpected(Status{Error::buffer_too_small,static_cast<std::int64_t>(n)});}for(std::size_t off=0;off<n;){DWORD got=0;auto chunk=static_cast<DWORD>(std::min<std::size_t>(n-off,1u<<20));if(!ReadFile(file,output.data()+off,chunk,&got,nullptr)||!got){auto s=last();CloseHandle(file);return std::unexpected(s);}off+=got;}}CloseHandle(file);return n;
+}
+}
+
+namespace uwf::detail {
+Status NativeOps::modal(Platform& p,std::uintptr_t w,bool enabled) noexcept {
+    auto* r=record(p,w);if(!r||!r->transient_parent)return {Error::invalid_argument};
+    auto* parent=p.find(r->transient_parent);if(!parent)return {Error::invalid_window};
+    const auto h=reinterpret_cast<HWND>(w),owner=reinterpret_cast<HWND>(parent->native);
+    if(!IsWindow(h)||!IsWindow(owner))return {Error::invalid_window};
+    if(enabled){
+        if(!IsWindowVisible(h))return {Error::invalid_argument};
+        for(auto& candidate:p.windows_.view())if(&candidate!=r&&candidate.modal&&candidate.transient_parent==parent->state.id)return {Error::invalid_argument};
+        const bool was_enabled=IsWindowEnabled(owner)!=FALSE;
+        if(was_enabled){EnableWindow(owner,FALSE);if(IsWindowEnabled(owner))return {Error::native_failure};}
+        r->modal_restore_enabled=was_enabled;
+        // Foreground activation is best effort, subject to OS focus policy.
+        (void)SetForegroundWindow(h);
+    }else if(r->modal_restore_enabled){
+        EnableWindow(owner,TRUE);if(!IsWindowEnabled(owner))return {Error::native_failure};
+        r->modal_restore_enabled=false;
+    }
+    return {};
+}
+}
+
+namespace uwf::detail {
+Status NativeOps::formats(Platform&,ClipboardFormatVisitor visitor,void* context) noexcept {
+    if(!OpenClipboard(nullptr))return last();
+    struct Close {~Close(){CloseClipboard();}} close;
+    UINT id=0;bool keep=true;const auto private_id=length_format();
+    for(;;){
+        SetLastError(0);id=EnumClipboardFormats(id);
+        if(!id){auto error=GetLastError();return error?Status{Error::native_failure,error}:Status{};}
+        if(id==CF_UNICODETEXT)keep=visitor(context,"text/plain;charset=utf-8");
+        else if(id>=0xC000&&id!=private_id){
+            wchar_t name[256]{};auto n=GetClipboardFormatNameW(id,name,256);
+            if(n>0){char utf8[1024]{};auto bytes=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name,n,utf8,sizeof utf8,nullptr,nullptr);
+                if(bytes>0){std::string_view m{utf8,static_cast<std::size_t>(bytes)};if(m=="PNG")keep=visitor(context,"image/png");else if(m.size()<=255&&m.find('/')!=m.npos)keep=visitor(context,m);}
+            }
+        }
+        if(!keep)return {};
+    }
 }
 }

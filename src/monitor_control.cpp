@@ -1,4 +1,4 @@
-#include <tpl/monitor_control.hpp>
+#include <uwf/monitor_control.hpp>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -7,7 +7,7 @@
 #include <highlevelmonitorconfigurationapi.h>
 #include <memory>
 namespace {
-using namespace tpl;
+using namespace uwf;
 Status last() noexcept{return {Error::native_failure,GetLastError()};}
 struct Physical {
     PHYSICAL_MONITOR local[2]{};std::unique_ptr<PHYSICAL_MONITOR[]> heap;PHYSICAL_MONITOR* data=local;DWORD count{};bool acquired{};
@@ -24,7 +24,7 @@ Result<MonitorControlRange> range(HANDLE h,MonitorControl control) noexcept {
 }
 }
 #endif
-namespace tpl {
+namespace uwf {
 Result<std::uint32_t> physical_monitor_count(std::uintptr_t display) noexcept {if(!display)return std::unexpected(Status{Error::invalid_argument});
 #if defined(_WIN32)
     DWORD count=0;if(!GetNumberOfPhysicalMonitorsFromHMONITOR(reinterpret_cast<HMONITOR>(display),&count))return std::unexpected(last());return static_cast<std::uint32_t>(count);

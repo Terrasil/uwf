@@ -8,7 +8,7 @@
 #include <cstring>
 #if __has_include(<X11/extensions/XI2proto.h>)
 #include <X11/extensions/XI2proto.h>
-namespace tpl::detail {
+namespace uwf::detail {
 struct XcbRaw {
     struct Axes {std::uint16_t device{};std::int32_t x=-1,y=-1;std::int64_t residual_x{},residual_y{};};
     Buffer<Axes,8> axes;

@@ -1,4 +1,4 @@
-#include <tpl/haptics.hpp>
+#include <uwf/haptics.hpp>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <linux/input.h>
 #include <fcntl.h>
@@ -7,7 +7,7 @@
 #include <cerrno>
 #include <cstring>
 namespace {
-using namespace tpl;
+using namespace uwf;
 Status last() noexcept{return {Error::native_failure,errno};}
 constexpr std::array<unsigned,8> types{FF_RUMBLE,FF_CONSTANT,FF_PERIODIC,FF_RAMP,FF_SPRING,FF_DAMPER,FF_FRICTION,FF_INERTIA};
 constexpr std::array<unsigned,5> waves{FF_SINE,FF_SQUARE,FF_TRIANGLE,FF_SAW_UP,FF_SAW_DOWN};
@@ -15,7 +15,7 @@ Status send(int fd,unsigned code,int value) noexcept {input_event e{};e.type=EV_
 ff_envelope envelope(HapticEnvelope e) noexcept{return {e.attack_ms,e.attack_level,e.fade_ms,e.fade_level};}
 }
 #endif
-namespace tpl {
+namespace uwf {
 Status Haptics::open(std::string_view path) noexcept {
     if(is_open())return {Error::already_initialized};if(path.empty()||path.find('\0')!=std::string_view::npos)return {Error::invalid_argument};
 #if defined(__linux__) && !defined(__ANDROID__)

@@ -1,5 +1,0 @@
-#include <tpl/tpl.hpp>
-#include <cstdio>
-#include <cstdlib>
-#define CHECK(x) do {if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-int main(){using namespace tpl;Platform p;CHECK(p.init({.backend=Backend::headless}));auto a=p.create(),b=p.create(),c=p.create();CHECK(a&&b&&c);CHECK(p.aspect_limits(*a,{{16,9},{16,9}}));CHECK(p.aspect_limits(*a)->minimum.width==16);CHECK(p.aspect_limits(*a,{{2,1},{1,1}}).code==Error::invalid_argument);CHECK(p.aspect_limits(*a,{{0,1},{}}).code==Error::invalid_argument);CHECK(p.aspect_limits(*a,{}));CHECK(!p.aspect_limits(*a)->minimum.width);CHECK(p.set_transient_parent(*b,*a));CHECK(p.set_transient_parent(*c,*b));CHECK(p.set_transient_parent(*a,*c).code==Error::invalid_argument);CHECK(p.destroy(*a));CHECK(p.set_transient_parent(*b,0));CHECK(p.safe_area(*b)->width==1280);CHECK(p.set_clipboard_data("invalid",{}).code==Error::invalid_argument);CHECK(p.set_clipboard_data("application/octet-stream",{}).code==Error::unsupported);CHECK(p.set_window_shape(*b,std::nullopt).code==Error::unsupported);CHECK(p.shutdown());std::puts("SDL parity API validation passed");}

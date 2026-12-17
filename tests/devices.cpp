@@ -1,10 +1,10 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdio>
 #include <cstdlib>
 
 // Check the public API without any native OS headers or physical-device assumptions.
 int main() {
-    using namespace tpl;
+    using namespace uwf;
     static_assert(has_kind(DeviceKind::keyboard|DeviceKind::mouse,DeviceKind::keyboard));
     static_assert(!has_kind(DeviceKind::mouse,DeviceKind::keyboard));
     static_assert(!has_kind(DeviceKind::unknown,DeviceKind::unknown));

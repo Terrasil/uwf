@@ -1,9 +1,9 @@
-#include <tpl/tpl.hpp>
+#include <uwf/uwf.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);std::abort();}}while(false)
-using namespace tpl;
+using namespace uwf;
 void checksum(std::span<std::uint8_t,128> b){unsigned sum=0;for(unsigned i=0;i<127;++i)sum+=b[i];b[127]=static_cast<uint8_t>(-sum);}
 int main(){
     std::array<std::uint8_t,256> data{};data[0]=0;for(unsigned i=1;i<7;++i)data[i]=255;data[18]=1;data[19]=4;data[20]=0xb0;data[21]=60;data[22]=34;data[126]=1;
@@ -15,13 +15,13 @@ int main(){
     static_assert(normalize_axis(50,0,100)==.5f);static_assert(normalize_axis(25,0,100,true)==.75f);static_assert(!normalize_axis(0,0,0));
     Input input{};input.keys[3]|=1ull<<32;CHECK(modifier(input,KeyModifier::control));input.x=123;CHECK(mouse_axis(input,MouseAxis::x)==123);CHECK(touch_phase(EventType::touch_cancel)==TouchPhase::cancel);
     Event pen{EventType::pen_move};pen.native=pack_pointer({32768,250,-120,true,true});CHECK(pen_axis(pen,PenAxis::tilt_x)==2.5f);CHECK(!pen_axis(pen,PenAxis::rotation));
-#if TPL_GAMEPAD
+#if UWF_GAMEPAD
     GamepadState pad{};CHECK(!pad.axis(GamepadAxis::left_x));pad.connected=true;pad.lx=32767;pad.lt=255;CHECK(pad.axis(GamepadAxis::left_x)==1.f);CHECK(pad.axis(GamepadAxis::left_trigger)==1.f);
 #endif
-#if TPL_JOYSTICK
+#if UWF_JOYSTICK
     constexpr JoystickAxis raw[]{ {123,0,100,75} };static_assert(mapped_axis(std::span<const JoystickAxis>(raw),AxisBinding<WheelAxis>{WheelAxis::brake,123,true})==.25f);static_assert(!mapped_axis(std::span<const JoystickAxis>(raw),AxisBinding<WheelAxis>{WheelAxis::brake,456,false}));
 #endif
-#if TPL_DX12
+#if UWF_DX12
     CHECK(!dx12::tearing_supported(nullptr));CHECK(dx12::set_color_space(nullptr,ColorSpace::rec2020_pq).code==Error::invalid_argument);
 #endif
 }

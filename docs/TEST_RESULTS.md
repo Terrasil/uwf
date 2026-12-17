@@ -1,3 +1,54 @@
+# Test results 0.20.0 (UWF)
+
+Linux x86-64, GCC 14.2, C++26 language mode, -O3 -flto=auto,
+direct g++/ar build through scripts/test_headless.sh:
+
+- Full portable configuration: 18/18 tests.
+- Threading enabled, snapshots disabled: 16/16 tests.
+- Minimal single-thread, optional peripherals disabled: 11/11 tests.
+- Unified example built in all three configurations.
+- New headers joystick_aux.hpp and virtual_gamepads.hpp compiled directly.
+
+New synthetic tests cover evdev report boundaries, packet changes, analog
+and digital trigger precedence, hat/physical D-pad overlap, overflow recovery
+and repeat events; virtual source auxiliary capability sizes, saturating
+relative motion, touch/sensor/power validation, queue draining, generation
+checks, raw 2048-button access, prepared gamepad mapping and rumble forwarding.
+
+No desktop SDK headers, CMake executable or physical input devices available
+in this environment. No Windows, XCB, Wayland, Cocoa, mobile, HDR/VRR or
+physical-device verification in this release. The Windows clipboard private
+format name change is source-only. No measured native gamepad performance
+comparison. Historical results follow.
+
+# Test results 0.19.0 (UWF)
+
+Linux x86-64, GCC 14.2, C++26 language mode, -O3 -flto=auto,
+explicit direct g++/ar build (CMake and desktop SDK headers were absent).
+Final source tests: full portable configuration **16/16**, threaded without
+snapshots **14/14**, minimal single-thread all optional peripheral modules
+disabled **11/11**. This configuration uses the headless window backend,
+plus Linux platform-specific peripheral sources where enabled. Unified example
+was compiled with full/no-snapshot/minimal header configurations. Inventory
+returned unavailable (no /dev/input in this VM), handled by the test. Not a
+physical device test. CMake file source references and script syntax checked;
+CMake itself was not executed in this turn.
+
+New tests: all byte values for alpha/channel products, randomized buffer
+conversion, in-place and short/overlap handling; bulk HID equivalence for
+32 bit widths x 8 alignments x signed/unsigned, mismatched bounds; registry
+lifetime and ID invalidation, 4,097 buttons, hats, name, packet, output callback,
+mapped hats and axis thresholds; per-window text gate and transient parent.
+Updated native Win32 and XCB test sources were not run.
+
+Benchmark results are in PERFORMANCE.md and docs/benchmarks. Empty headless
+frame: 4.22480 ns (0.18 baseline) versus 3.95434 ns (UWF 0.19); overlapping
+observed distributions. No SDL bench, idle/RSS or physical hardware run.
+
+New Win32, XCB, Cocoa, mobile and Wayland native source is not certified:
+target SDKs unavailable. Existing old-version results below are historical
+and must not be interpreted as native verification of 0.19.0.
+
 # Test results 0.18.0
 
 Linux x86_64, GCC 14.2, CMake/Ninja, Release, C++26 language mode (not full native reflection), LTO. Full configuration XCB, OpenGL and DX12 on: **14/14** CTest; snapshots off: **12/12** CTest; minimal headless single-thread, optional modules off: **9/9** CTest. DX12 tests on Linux exercise unsupported/API behavior only. Manual Xvfb tests: native smoke, display native, SDL parity native (including simultaneous MIME payloads independently retrieved by another client), desktop, Mesa OpenGL 4.5 Core, relative mouse mode (XTest raw 7,9; focus loss, hide, destruction; global cursor warp/query). Unified example built; its interactive keyboard shortcuts were not all exercised. No native Windows, Cocoa, Wayland, iOS, Android, Vulkan SDK or GCC 16 reflection verification. No physical peripheral/display or direct SDL3 benchmark.
@@ -58,7 +109,7 @@ Interleaved frame benchmark, same Release/LTO flags, snapshots OFF/threading ON,
 # Verification 0.6.5 (native appearance)
 
 - Linux x86-64, GCC 14.2, C++26 mode (supported subset), Release/LTO XCB: 7/7 CTest PASS, native XCB smoke and desktop tests PASS, X11 unified demonstration under Xvfb/XTest PASS including new shortcuts and explicit unsupported responses. Snapshots OFF, gamepad/HID OFF: 5/5 CTest PASS and demo compiled.
-- Added `tpl_appearance_test` for invalid enums, uninitialized platform, invalid window and unsupported feature errors. Updated `tpl_win32_resize_test` for 32 lock/unlock cycles with client/outer geometry checks, native edge/command filtering, minimize/maximize settings and theme calls. **No Windows SDK/compiler or desktop, no Xcode, no Wayland development libraries:** Win32/macOS theme code and Windows regression test remain uncompiled and unrun; visual behavior is not verified. Other mobile paths unchanged. No claim of full SDL3 parity.
+- Added `uwf_appearance_test` for invalid enums, uninitialized platform, invalid window and unsupported feature errors. Updated `uwf_win32_resize_test` for 32 lock/unlock cycles with client/outer geometry checks, native edge/command filtering, minimize/maximize settings and theme calls. **No Windows SDK/compiler or desktop, no Xcode, no Wayland development libraries:** Win32/macOS theme code and Windows regression test remain uncompiled and unrun; visual behavior is not verified. Other mobile paths unchanged. No claim of full SDL3 parity.
 - Three interleaved process runs, same Linux XCB Release/LTO build flags, threading ON and snapshots OFF, gamepad/HID ON: median of each run's nine one-million-iteration empty headless updates (ns): 0.6.4 = 4.89941, 3.95707, 5.26717; 0.6.5 = 4.41299, 4.21882, 4.21179. The shared environment is noisy. No demonstrated regression in this synthetic test; no performance claim about Win32 input or DWM. No new CPU/RSS measurement. Appearance settings are cold-path native calls; no added per-frame theme checks, periodic wakeups or renderer.
 
 # Verification 0.6.4 (native window defaults)
@@ -71,7 +122,7 @@ Interleaved frame benchmark, same Release/LTO flags, snapshots OFF/threading ON,
 # Verification 0.6.3 (Win32 resize policy)
 
 - Linux x86-64, GCC 14.2, C++26 mode (supported subset), Release/LTO, XCB: 6/6 CTest, native XCB smoke and desktop tests PASS. Changes are Win32-only; these tests check regression of the other build, not Windows behavior.
-- Added `tpl_win32_resize_test` (Windows only, interactive desktop) to verify frame/client geometry across repeated resize lock/unlock, system commands and edge hit-testing, caption button rectangles/states where exposed, explicit resize, minimize/restore, caption toggle and initially locked creation. This test and the Win32 source were not compiled or run here (no MinGW compiler or Windows desktop). Shell Snap, DPI/theme-specific visual appearance and other backend behavior are not verified.
+- Added `uwf_win32_resize_test` (Windows only, interactive desktop) to verify frame/client geometry across repeated resize lock/unlock, system commands and edge hit-testing, caption button rectangles/states where exposed, explicit resize, minimize/restore, caption toggle and initially locked creation. This test and the Win32 source were not compiled or run here (no MinGW compiler or Windows desktop). Shell Snap, DPI/theme-specific visual appearance and other backend behavior are not verified.
 - No new performance benchmark. No public API or demonstration changes. No new per-frame polling, allocation, thread or synchronization.
 
 # Verification 0.6.2 (portable public API)
@@ -84,7 +135,7 @@ Interleaved frame benchmark, same Release/LTO flags, snapshots OFF/threading ON,
 # Verification 0.6.1 (unified demo)
 
 - Linux x86-64, GCC 14.2, Release/LTO, C++26 mode (supported C++23 subset): default full profile 5/5 CTest; snapshots OFF profile 3/3 CTest; XCB native and desktop tests PASS.
-- Unified `tpl_example` compiled both with optional gamepad/HID modules enabled and with gamepad/HID/threading/snapshots disabled.
+- Unified `uwf_example` compiled both with optional gamepad/HID modules enabled and with gamepad/HID/threading/snapshots disabled.
 - `tests/x11_demo.py` under Xvfb/XTest PASS: startup inventory and display output, key press/release, mouse motion, exact click coordinates, scroll, cursor commands, clipboard round-trip, creation/destruction of second window, Escape exit. Animation selection exercised; actual cursor frames not visually inspected.
 - No physical devices exposed in this environment; empty Linux device inventory and gamepad list are expected. Physical input inventory classification, actual gamepad and vibration, Windows/macOS compilation and mobile hosts remain unverified. No new library performance measurements: library source unchanged from 0.6.0.
 
@@ -129,7 +180,7 @@ Release full profile: core, error_api, fast, input tests PASS; XCB native smoke 
 
 Environment: Linux x86-64, GCC 14.2.0, CMake 3.31.6, Ninja.
 
-- Release, C++26 compiler mode, XCB: build PASS; ctest core and error_api PASS; xvfb-run tpl_native_test PASS.
+- Release, C++26 compiler mode, XCB: build PASS; ctest core and error_api PASS; xvfb-run uwf_native_test PASS.
 - Debug, C++23, headless, AddressSanitizer + UndefinedBehaviorSanitizer: build PASS; ctest core and error_api PASS.
 - New tests cover typed direct failures, instance-local async error callbacks, owner-thread callback delivery, command ordering, no error events in the input queue, no retained failure between pumps, callback-free first-failure return, successful commands after failures, frame resets, close and destruction handling, reentrant polling rejection, and invalid window detection.
 - No Windows PE executable, Wayland compositor/build, Apple SDK, Android NDK, Vulkan headers, real GPU surface, non-x86-64 target, or comparative SDL benchmark was available in this test environment. Windows runtime resolution is not proven fixed on the user's machine. No claim of full C++26 feature support from the successful C++26-mode build.

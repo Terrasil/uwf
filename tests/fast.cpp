@@ -1,11 +1,11 @@
-#include <tpl/platform.hpp>
+#include <uwf/platform.hpp>
 #include <cstdlib>
 #include <array>
 #include <thread>
 #include <atomic>
 #include <iostream>
 #define CHECK(x) do { if(!(x)) {std::cerr<<"FAIL "<<__LINE__<<": "<<#x<<'\n';std::abort();} } while(false)
-int main(){using namespace tpl;
+int main(){using namespace uwf;
  for(auto mode:{EventMode::state,EventMode::hybrid,EventMode::events}){
     Platform p; CHECK(p.init({.backend=Backend::headless,.event_mode=mode}));
     auto a=p.create(), b=p.create(); CHECK(a&&b);

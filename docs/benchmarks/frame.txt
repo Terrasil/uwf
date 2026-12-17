@@ -1,0 +1,36 @@
+old
+empty headless update median 2.5891 ns; min 2.36666; max 3.11639
+new
+empty headless update median 2.49129 ns; min 2.31129; max 3.17115
+new
+empty headless update median 2.56454 ns; min 2.32221; max 2.63795
+old
+empty headless update median 2.52078 ns; min 2.29588; max 4.90017
+old
+empty headless update median 3.48562 ns; min 2.72089; max 4.85551
+new
+empty headless update median 4.09261 ns; min 3.86656; max 4.69468
+new
+empty headless update median 4.54119 ns; min 3.98084; max 4.71604
+old
+empty headless update median 4.31169 ns; min 4.10338; max 5.08903
+old
+empty headless update median 4.50571 ns; min 4.25208; max 4.98694
+new
+empty headless update median 3.93525 ns; min 3.84462; max 4.49467
+new
+empty headless update median 4.41858 ns; min 4.17023; max 6.19332
+old
+empty headless update median 4.4319 ns; min 4.2293; max 5.30619
+old
+empty headless update median 4.23933 ns; min 3.65599; max 6.36336
+new
+empty headless update median 4.1762 ns; min 3.86775; max 4.29576
+new
+empty headless update median 3.95434 ns; min 3.86305; max 4.59831
+old
+empty headless update median 4.2248 ns; min 4.17944; max 4.35344
+old
+empty headless update median 4.20343 ns; min 4.15834; max 4.30088
+new
+empty headless update median 3.92857 ns; min 3.85487; max 4.17856
